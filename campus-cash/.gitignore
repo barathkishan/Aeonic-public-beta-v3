@@ -1,7 +1,0 @@
-.env
-data/
-__pycache__/
-.venv/
-*.pem
-build/
-DerivedData/

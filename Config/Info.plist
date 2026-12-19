@@ -5,16 +5,6 @@
 	<!-- Shared by the app and its widgets. Follows APP_ID in the build settings. -->
 	<key>AppGroup</key>
 	<string>group.$(APP_ID)</string>
-	<!-- The Mac app talks to its own engine over plain HTTP on this Mac. -->
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_sprout._tcp</string>
-	</array>
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsLocalNetworking</key>
-		<true/>
-	</dict>
 	<!-- iPhone: Face ID lock. -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Autarkic uses Face ID to keep your budget and bank details private.</string>

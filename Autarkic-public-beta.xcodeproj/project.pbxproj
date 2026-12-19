@@ -7,7 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		5A0000000000000000000101 /* SproutWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000102 /* SproutWidget.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		5A0000000000000000000101 /* AutarkicWidget.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5A0000000000000000000102 /* AutarkicWidget.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -16,7 +16,7 @@
 			containerPortal = 5A0000000000000000000009 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 5A0000000000000000000106;
-			remoteInfo = SproutWidget;
+			remoteInfo = AutarkicWidget;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -27,7 +27,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				5A0000000000000000000101 /* SproutWidget.appex in Embed Foundation Extensions */,
+				5A0000000000000000000101 /* AutarkicWidget.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -35,29 +35,29 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		5A0000000000000000000001 /* Sprout.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Sprout.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		5A0000000000000000000102 /* SproutWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SproutWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A0000000000000000000001 /* Autarkic.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Autarkic.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5A0000000000000000000102 /* AutarkicWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AutarkicWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
-		5A0000000000000000000105 /* Exceptions for "Sprout" folder in "SproutWidget" target */ = {
+		5A0000000000000000000105 /* Exceptions for "Autarkic" folder in "AutarkicWidget" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
 				Core/Logo.swift,
 				Core/Palette.swift,
 				Core/WidgetSnapshot.swift,
 			);
-			target = 5A0000000000000000000106 /* SproutWidget */;
+			target = 5A0000000000000000000106 /* AutarkicWidget */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
-		5A0000000000000000000002 /* Sprout */ = {
+		5A0000000000000000000002 /* Autarkic */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
-				5A0000000000000000000105 /* Exceptions for "Sprout" folder in "SproutWidget" target */,
+				5A0000000000000000000105 /* Exceptions for "Autarkic" folder in "AutarkicWidget" target */,
 			);
-			path = Sprout;
+			path = Autarkic;
 			sourceTree = "<group>";
 		};
 		5A0000000000000000000107 /* Widget */ = {
@@ -88,7 +88,7 @@
 		5A0000000000000000000004 = {
 			isa = PBXGroup;
 			children = (
-				5A0000000000000000000002 /* Sprout */,
+				5A0000000000000000000002 /* Autarkic */,
 				5A0000000000000000000107 /* Widget */,
 				5A0000000000000000000005 /* Products */,
 			);
@@ -97,8 +97,8 @@
 		5A0000000000000000000005 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				5A0000000000000000000001 /* Sprout.app */,
-				5A0000000000000000000102 /* SproutWidget.appex */,
+				5A0000000000000000000001 /* Autarkic.app */,
+				5A0000000000000000000102 /* AutarkicWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -106,9 +106,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		5A0000000000000000000006 /* Sprout */ = {
+		5A0000000000000000000006 /* Autarkic */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 5A000000000000000000000A /* Build configuration list for PBXNativeTarget "Sprout" */;
+			buildConfigurationList = 5A000000000000000000000A /* Build configuration list for PBXNativeTarget "Autarkic" */;
 			buildPhases = (
 				5A0000000000000000000007 /* Sources */,
 				5A0000000000000000000003 /* Frameworks */,
@@ -121,18 +121,18 @@
 				5A000000000000000000010B /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
-				5A0000000000000000000002 /* Sprout */,
+				5A0000000000000000000002 /* Autarkic */,
 			);
-			name = Sprout;
+			name = Autarkic;
 			packageProductDependencies = (
 			);
-			productName = Sprout;
-			productReference = 5A0000000000000000000001 /* Sprout.app */;
+			productName = Autarkic;
+			productReference = 5A0000000000000000000001 /* Autarkic.app */;
 			productType = "com.apple.product-type.application";
 		};
-		5A0000000000000000000106 /* SproutWidget */ = {
+		5A0000000000000000000106 /* AutarkicWidget */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 5A000000000000000000010C /* Build configuration list for PBXNativeTarget "SproutWidget" */;
+			buildConfigurationList = 5A000000000000000000010C /* Build configuration list for PBXNativeTarget "AutarkicWidget" */;
 			buildPhases = (
 				5A0000000000000000000108 /* Sources */,
 				5A0000000000000000000109 /* Frameworks */,
@@ -145,11 +145,11 @@
 			fileSystemSynchronizedGroups = (
 				5A0000000000000000000107 /* Widget */,
 			);
-			name = SproutWidget;
+			name = AutarkicWidget;
 			packageProductDependencies = (
 			);
-			productName = SproutWidget;
-			productReference = 5A0000000000000000000102 /* SproutWidget.appex */;
+			productName = AutarkicWidget;
+			productReference = 5A0000000000000000000102 /* AutarkicWidget.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -170,7 +170,7 @@
 					};
 				};
 			};
-			buildConfigurationList = 5A000000000000000000000B /* Build configuration list for PBXProject "Sprout" */;
+			buildConfigurationList = 5A000000000000000000000B /* Build configuration list for PBXProject "Autarkic" */;
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -184,8 +184,8 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				5A0000000000000000000006 /* Sprout */,
-				5A0000000000000000000106 /* SproutWidget */,
+				5A0000000000000000000006 /* Autarkic */,
+				5A0000000000000000000106 /* AutarkicWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -228,7 +228,7 @@
 		5A000000000000000000010B /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			platformFilter = ios;
-			target = 5A0000000000000000000106 /* SproutWidget */;
+			target = 5A0000000000000000000106 /* AutarkicWidget */;
 			targetProxy = 5A0000000000000000000103 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -364,7 +364,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -400,7 +400,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "$(APP_ID)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = auto;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
@@ -464,7 +464,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		5A000000000000000000000A /* Build configuration list for PBXNativeTarget "Sprout" */ = {
+		5A000000000000000000000A /* Build configuration list for PBXNativeTarget "Autarkic" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				5A000000000000000000000E /* Debug */,
@@ -473,7 +473,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		5A000000000000000000000B /* Build configuration list for PBXProject "Sprout" */ = {
+		5A000000000000000000000B /* Build configuration list for PBXProject "Autarkic" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				5A000000000000000000000C /* Debug */,
@@ -482,7 +482,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		5A000000000000000000010C /* Build configuration list for PBXNativeTarget "SproutWidget" */ = {
+		5A000000000000000000010C /* Build configuration list for PBXNativeTarget "AutarkicWidget" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				5A000000000000000000010D /* Debug */,

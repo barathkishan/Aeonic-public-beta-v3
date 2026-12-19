@@ -5,7 +5,7 @@ Each person sets up their own access once. It takes about 10 minutes.
 
 - You log in on your bank's own page. Autarkic never sees your bank password.
 - Autarkic only asks to **read** your accounts. It can't move money.
-- Your key stays on your own phone (the iPhone Keychain or Android's secure storage). Nothing is sent to the Autarkic developer.
+- Your key stays on your own phone (the iPhone Keychain). Nothing is sent to the Autarkic developer.
 
 ---
 
@@ -45,14 +45,11 @@ Your new application says **Inactive**. Linking your own account switches it on.
 
 ## 4. Add your key to Autarkic
 
-### iPhone
 1. Save the `.pem` file to the **Files** app (AirDrop it to yourself, or use iCloud Drive).
 2. Open Autarkic. On the Welcome screen tap **Link my bank**, or later go to **Settings → Bank → Set up bank access**.
 3. Tap **Choose the .pem key file** and pick the file. The **Application ID** fills in from its name; if not, paste it.
 4. Tap **Check and save**. Autarkic checks the key with Enable Banking. Once the list of banks opens, you can delete the `.pem` file from Files.
 
-### Android
-Open **Settings → Bank access** in the Android app, which is still called Sprout, and follow the steps on screen. It asks for the same Application ID and `.pem` file.
 
 ## 5. Connect your bank in Autarkic
 
@@ -74,9 +71,9 @@ Banks only allow a few automatic updates a day, so Autarkic syncs at most every 
 | "The redirect URL doesn't match" | Copy the redirect URL from step 2 into your application exactly. Every character counts. |
 | "The application ID should look like…" | Copy the Application ID again from the Control Panel, with no spaces. |
 | "iOS couldn't read that key" | Choose the `.pem` file Enable Banking downloaded, not a renamed or opened copy. |
-| Your bank isn't in the list | Check the country at the top of the list (Android lists banks in Germany only), and that your bank supports Enable Banking in its Control Panel. |
+| Your bank isn't in the list | Check the country at the top of the list and that your bank supports Enable Banking in its Control Panel. |
 
 ## Keep it private
 
-- Never commit or share your `.pem` file, `.env` file, or any `sprout-transfer*.json` file. They contain your key.
+- Never commit or share your `.pem` file. It is your key.
 - To stop Autarkic's access, swipe left on the account in **Settings → Bank** and tap **Disconnect**, or remove the application in the Enable Banking Control Panel.

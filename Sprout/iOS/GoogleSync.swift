@@ -3,7 +3,7 @@ import AuthenticationServices
 import CryptoKit
 import SwiftUI
 
-/// Your Firebase project's details, from the GoogleService-Info.plist you add to Sprout/Setup.
+/// Your Firebase project's details, from the GoogleService-Info.plist you add to the Sprout folder.
 struct FirebaseConfig {
     let apiKey: String, projectId: String, clientId: String, redirectScheme: String
     static let current: FirebaseConfig? = {

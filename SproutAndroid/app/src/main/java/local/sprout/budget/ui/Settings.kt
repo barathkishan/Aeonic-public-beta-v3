@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.edit
 import local.sprout.budget.Prefs
 import local.sprout.budget.data.Day
+import local.sprout.budget.data.parseEuro
 import local.sprout.budget.data.removeAccount
 
 /** Opens the phone's file picker without locking Sprout when you come back. */
@@ -66,15 +67,32 @@ fun SettingsScreen(close: () -> Unit) {
         ToggleRow(label, on) { on = it; prefs.edit { putBoolean(key, it) } }
     }
 
-    Page("Settings", close) {
+    Page("Settings", close, large = true) {
         item {
             Group("Bank", "Sprout syncs when you open it and about every 6 hours in the background. Banks allow only a few automatic updates a day.") {
                 accounts.forEach { a ->
                     val sub = if (a.expired) "Access expired. Connect it again." else a.lastError ?: ("Last synced ${a.lastSync?.replace('T', ' ')?.take(16) ?: "never"}" + (a.validUntil?.let { " · access until ${Dates.short(it)}" } ?: ""))
-                    RowItem("${a.bank} ··${a.ibanEnd}", sub, Modifier.padding(start = 16.dp, end = 4.dp), { Icon2(Icons.Default.AccountBalance) }) { TextButton({ disconnect = a.uid }) { Text("Disconnect", color = pal.red) } }
+                    SwipeAction("Disconnect", onAction = { disconnect = a.uid }) {
+                        RowItem("${a.bank} ··${a.ibanEnd}", sub, Modifier.background(pal.card).padding(16.dp, 10.dp), { Icon2(Icons.Default.AccountBalance) })
+                    }
                 }
                 if (accounts.isNotEmpty() && m.state?.ebConfigured == true) FormRow(if (m.syncing) "Syncing…" else "Sync now", icon = Icons.Default.Sync, enabled = !m.syncing, onClick = { m.pullToRefresh() })
                 FormRow(if (accounts.isEmpty() || m.state?.ebConfigured != true) "Connect your bank" else "Bank guide and connections", icon = Icons.AutoMirrored.Filled.MenuBook, chevron = true, onClick = { m.open(Screen.Guide) })
+            }
+        }
+        item {
+            Group(footer = "Make your own categories, with your own name, icon and colour. The tax estimate is a rough guide while it's in beta, and it's never taken off your income in Sprout.") {
+                FormRow("Categories", icon = Icons.Default.GridView, chevron = true, onClick = { m.open(Screen.Categories) })
+                BetaRow("Tax estimate", Icons.Default.Percent) { m.open(Screen.Tax) }
+            }
+        }
+        item {
+            var cash by remember { mutableStateOf("") }
+            Group("Cash") {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Field(cash, { cash = it }, "Cash in my wallet right now (€)", Modifier.weight(1f).padding(vertical = 12.dp), number = true)
+                    SaveAction("Set", parseEuro(cash) != null) { val v = parseEuro(cash)!!; cash = ""; m.act("Wallet set to ${Money.format(v)}") { setCashOnHand(v); commit() } }
+                }
             }
         }
         item { Group("Appearance") { Box(Modifier.padding(12.dp, 8.dp)) { Segmented(listOf("dark" to "Dark", "light" to "Light", "system" to "Match phone"), m.appearance, m::changeAppearance) } } }
@@ -93,10 +111,12 @@ fun SettingsScreen(close: () -> Unit) {
             }
         }
         item { Group("Import", "Works with exports from most German banks and Wise.") { FormRow("Import a bank or Wise CSV", icon = Icons.Default.UploadFile, onClick = csv) } }
+        item { GoogleSection() }
+        item { BackupSection() }
         item {
-            Group("Your data", "Your data is only on this phone and isn't part of Google backups. Save a backup now and then, or a lost phone means lost history. Backups don't include your bank key.") {
+            Group("Your data", "Your data lives on this phone. Back it up above, or save a copy yourself. Copies you save here aren't encrypted, and don't include your bank key.") {
                 FormRow("Save a backup", icon = Icons.Default.Save, onClick = { m.skipNextLock = true; save.launch("Sprout backup ${Day.today}.json") })
-                FormRow("Open a backup", icon = Icons.Default.Restore, onClick = { replace = true })
+                FormRow("Open a saved copy", icon = Icons.Default.Restore, onClick = { replace = true })
                 FormRow("Erase everything on this phone", icon = Icons.Default.DeleteForever, color = pal.red, onClick = { erase = true })
             }
         }

@@ -5,5 +5,6 @@ local.properties
 .idea/
 *.jks
 *.pem
+google-services.json
 sprout-setup.json
 sprout-transfer*.json

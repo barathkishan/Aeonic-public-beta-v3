@@ -3,7 +3,7 @@ import Foundation
 /// Turns messy German bank text into a store name and a category. A port of categorize.py:
 /// known stores first, then a cleaned-up payee name so every store still gets its own row.
 enum Categorize {
-    /// Sprout's own categories. `categories` adds yours (CustomCategories.swift).
+    /// Autarkic's own categories. `categories` adds yours (CustomCategories.swift).
     static let base: [(id: String, label: String, group: String)] = [
         ("housing", "Rent & utilities", "needs"),
         ("groceries", "Groceries", "needs"),
@@ -18,7 +18,7 @@ enum Categorize {
         ("shopping", "Shopping", "wants"),
         ("subs", "Subscriptions", "wants"),
         ("other", "Other", "wants"),
-        ("pending", "Pending", "wants"),  // not booked by the bank yet; set by Sprout, never picked by hand
+        ("pending", "Pending", "wants"),  // not booked by the bank yet; set by Autarkic, never picked by hand
         ("savings", "Savings & investing", "save"),
         ("cashout", "Cash to or from wallet", "transfer"),  // ATM withdrawals and deposits: money moving, not spending
         ("friends", "Friends (paying back)", "transfer"),  // money to or from friends for shared costs: already counted where it was spent
@@ -174,7 +174,7 @@ enum Categorize {
         return (upper || lower) ? name.capitalized : name
     }
 
-    /// "ABRECHNUNG KARTE APPLE STORE R123//BERLIN/DE ..." -> "APPLE STORE R123". Other text is left alone.
+    /// "ABRECHNUNG KARTE STORE 123//BERLIN/DE ..." -> "STORE 123". Other text is left alone.
     static func stripCard(_ s: String?) -> String? {
         guard let s, matches(cardPrefix, s) else { return s }
         let rest = replace(cardPrefix, in: s, with: "").components(separatedBy: "//")[0].trimmingCharacters(in: .whitespaces)

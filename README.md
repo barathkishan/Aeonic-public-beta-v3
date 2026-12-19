@@ -1,27 +1,24 @@
-# Sprout (bring your own bank keys)
+# Autarkic public beta
 
-A copy of Sprout with no personal data, keys or bank sessions built in. Everyone connects their own bank
-through their own Enable Banking account.
+A student budget app for iPhone, with a Mac version and an Android version. There is no personal data, key or bank
+session inside: everyone connects their own bank through their own Enable Banking application.
 
-**Connecting your bank:** see [ENABLE_BANKING_SETUP.md](ENABLE_BANKING_SETUP.md) for a step-by-step guide.
+**Connecting your bank:** [ENABLE_BANKING_SETUP.md](ENABLE_BANKING_SETUP.md) goes through it step by step. The iPhone app has
+the same guide built in.
 
-## Get Enable Banking details
-1. Sign up at https://enablebanking.com and open the Control Panel.
-2. Create an application. Pick **Production** to see a real bank (Sandbox gives test banks).
-   Redirect URL: `https://localhost:5173/api/enablebanking/callback`
-3. Download the private key (`.pem`) and copy the application ID.
-4. Activate the application by linking your own accounts in the Control Panel.
+## iPhone (Autarkic-public-beta.xcodeproj)
+Needs iOS 26 or later.
+1. Open `Autarkic-public-beta.xcodeproj` in Xcode.
+2. Click the project → **Build Settings**, search for `APP_ID`, and change `local.sprout.public` to something of your own,
+   such as `com.yourname.autarkic`. The app, widgets, shared group and background sync all follow it.
+3. Under **Signing & Capabilities**, choose your Team for both **Sprout** and **SproutWidget**.
+4. Run it, then tap **Link my bank**.
 
-## iPhone (Sprout.xcodeproj)
-Open `Sprout.xcodeproj`, choose your own Team under Signing & Capabilities (and change the bundle ID
-`local.sprout.public` if Xcode asks), then run it. On first launch: **Set up bank access**. Enter the
-application ID and choose the `.pem` file (save it to Files first). The key is kept in the Keychain. Then
-use Settings → Connect a bank.
-
-Optional Google sign-in backup: add your own `GoogleService-Info.plist` to `Sprout/Setup/`.
+Optional Google backup: Settings → Set up Google sign-in lists the steps.
 
 ## Android (SproutAndroid)
-Open it in Android Studio and run it. Settings → Bank access asks for the same ID and key.
+Open it in Android Studio and run it. Settings → Bank access asks for the same application ID and key. The Android app
+still has the app's old name, Sprout.
 
 ## Mac + Python engine (campus-cash)
 ```
@@ -30,6 +27,6 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env   # fill in ENABLEBANKING_APP_ID
 # put your enablebanking.pem next to app.py
 ```
-The Mac app looks for this folder at `~/Sprout/campus-cash`. You can pick a different folder in its Settings.
+The Mac app looks for this folder at `~/Autarkic/campus-cash`. You can pick a different folder in its Settings.
 
-Never commit `.env`, `*.pem` or `sprout-transfer*.json`: they hold your keys.
+Never commit `.env`, `*.pem`, `sprout-transfer*.json` or a backup file: they hold your keys or your data.

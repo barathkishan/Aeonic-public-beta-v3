@@ -16,10 +16,11 @@ enum StoreLogos {
         (#"^h ?& ?m\b|hennes"#, "hm"), (#"ikea"#, "ikea"), (#"jysk"#, "jysk"), (#"kaufland"#, "kaufland"), (#"\blidl\b"#, "lidl"),
         (#"lieferando"#, "lieferando"), (#"mc ?donald"#, "mcdonalds"), (#"media ?markt"#, "mediamarkt"), (#"netflix"#, "netflix"),
         (#"\bnetto\b"#, "netto-online"), (#"^o2$|\bo2\b|telefonica"#, "o2online"), (#"paypal"#, "paypal"), (#"\bpenny\b"#, "penny"),
-        (#"rossmann"#, "rossmann"),
+        (#"primark"#, "primark"), (#"\brewe\b"#, "rewe"), (#"rossmann"#, "rossmann"),
         (#"\bsaturn\b"#, "saturn"), (#"snipes"#, "snipes"), (#"spotify"#, "spotify"), (#"starbucks"#, "starbucks"),
         (#"telekom"#, "telekom"), (#"tk ?maxx"#, "tkmaxx"), (#"\btk\b|techniker"#, "tk"), (#"\buber\b"#, "uber"),
         (#"vodafone"#, "vodafone"), (#"^wise\b|money added to wise|wise fee"#, "wise"),
+        (#"woolworth"#, "woolworth"), (#"\bzara\b"#, "zara"),
         (#"openai|chatgpt"#, "openai"), (#"anthropic|claude\.ai|^claude$"#, "anthropic"),
         (#"deutsche bank"#, "db"),
         (#"apotheke|pharmacy"#, "apotheke"),   // the red "A" every German pharmacy uses
@@ -36,7 +37,17 @@ enum StoreLogos {
     /// Store names that cover more than one company: the bank's text decides which logo.
     private static let ambiguous: Set<String> = []
 
+    /// Matching runs through dozens of patterns, so each store is only worked out once.
+    private static var keys: [String: String?] = [:]
     static func key(store: String, raw: String? = nil) -> String? {
+        let id = store + "\u{1F}" + (raw ?? "")
+        if let known = keys[id] { return known }
+        let k = match(store: store, raw: raw)
+        keys[id] = .some(k)
+        return k
+    }
+
+    private static func match(store: String, raw: String?) -> String? {
         let order = ambiguous.contains(store) ? [raw ?? "", store] : [store, raw ?? ""]
         for text in order where !text.isEmpty {
             let r = NSRange(text.startIndex..., in: text)
@@ -49,8 +60,13 @@ enum StoreLogos {
         guard let k = key(store: store, raw: raw) else { return nil }
         if let c = cache[k] { return c }
         let img = Bundle.main.url(forResource: "logo-\(k)", withExtension: "png").flatMap { PlatformImage(contentsOfFile: $0.path) }
-        cache[k] = img
-        return img
+        #if os(iOS)
+        let ready = img?.preparingForDisplay() ?? img       // unpacked now, not while you scroll
+        #else
+        let ready = img
+        #endif
+        cache[k] = ready
+        return ready
     }
 }
 

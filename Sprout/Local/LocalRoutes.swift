@@ -1,6 +1,6 @@
 import Foundation
 
-/// Answers the same requests Sprout's Mac engine used to, so the screens work unchanged.
+/// Answers the same requests Autarkic's Mac engine used to, so the screens work unchanged.
 extension LocalEngine {
     private func ok() -> J { ["ok": true] }
     private func fail(_ m: String) -> APIError { APIError(message: m) }
@@ -119,9 +119,13 @@ extension LocalEngine {
             guard let r = report(id) else { throw fail("No report for that week.") }
             result = r
         case ("POST", "api/reports/:id/coach"):
-            throw fail("Written summaries need Claude, which Sprout on iPhone doesn't use.")
+            throw fail("Written summaries need Claude, which Autarkic on iPhone doesn't use.")
         case ("GET", "api/budget_suggestions"): result = budgetSuggestions()
         case ("PUT", "api/budgets"):
+            if let t = b["total"] {                     // 0 or empty: go back to adding up the categories
+                let v = Double("\(t)") ?? 0
+                data.totalBudget = v > 0 ? (v * 100).rounded() / 100 : nil
+            }
             for (cat, v) in b where Categorize.ids.contains(cat) && Categorize.group[cat] != "income" {
                 data.budgets[cat] = max(0, Double("\(v)") ?? 0)
             }
@@ -153,7 +157,7 @@ extension LocalEngine {
         case ("DELETE", "api/eb/accounts/:id"):
             try removeAccount(id); result = ok()
         default:
-            throw fail("This isn't available in Sprout on iPhone.")
+            throw fail("This isn't available in Autarkic on iPhone.")
         }
         return try JSONSerialization.data(withJSONObject: result, options: [.fragmentsAllowed])
     }
@@ -182,6 +186,7 @@ extension LocalEngine {
                 return j
             },
             "summary": s.json, "budgets": b, "spend_budget": spendBudget,
+            "total_budget": data.totalBudget.map { $0 as Any } ?? NSNull(), "category_budget": r2(categoryBudgetTotal(b)),
             "days_left": daysLeft, "safe_per_day": daysLeft > 0 ? r2(max(0, remaining) / Double(daysLeft)) : NSNull() as Any,
             "remaining": r2(remaining),
             "week": ["start": ws, "end": we, "spent": r2(summarize(ws, we).spent), "allowance": r2(weeklyAllowance(b))],
@@ -211,65 +216,7 @@ extension LocalEngine {
         return out
     }
 
-    // MARK: Moving your data from the Mac
-
-    /// Reads the file made on the Mac by `export_for_phone.py`: your transactions, rules, budgets, goals,
-    /// challenges and bank connection (including the Enable Banking key, which goes into the Keychain).
-    func importTransfer(_ file: Data) throws -> J {
-        guard let t = try JSONSerialization.jsonObject(with: file) as? J, (t["format"] as? String) == "sprout-transfer-1" else {
-            throw APIError(message: "That isn't a Sprout transfer file. Make one on your Mac with export_for_phone.py.")
-        }
-        var d = LocalData()
-        for r in (t["transactions"] as? [J]) ?? [] {
-            guard let id = r["id"] as? String, let date = r["date"] as? String, let amount = r["amount"] as? Double else { continue }
-            d.transactions.append(StoredTx(
-                id: id, date: Day.purchase(r["raw_name"] as? String ?? "", booked: date), amount: amount, currency: r["currency"] as? String ?? "EUR", rawName: r["raw_name"] as? String ?? "",
-                merchant: r["merchant"] as? String ?? "", autoCategory: r["auto_category"] as? String ?? "other",
-                categoryOverride: r["category_override"] as? String, source: r["source"] as? String ?? "manual",
-                accountId: r["account_id"] as? String, pending: (r["pending"] as? Int ?? 0) != 0,
-                dedupeKey: r["dedupe_key"] as? String ?? "", createdAt: r["created_at"] as? String ?? ""))
-        }
-        d.merchantRules = (t["merchant_rules"] as? [String: String]) ?? [:]
-        d.budgets = ((t["budgets"] as? [String: Any]) ?? [:]).compactMapValues { Double("\($0)") }
-        for g in (t["goals"] as? [J]) ?? [] {
-            guard let id = g["id"] as? String, let name = g["name"] as? String else { continue }
-            d.goals.append(StoredGoal(id: id, name: name, target: Double("\(g["target"] ?? 0)") ?? 0,
-                                      saved: Double("\(g["saved"] ?? 0)") ?? 0, due: g["due"] as? String))
-        }
-        let st = (t["settings"] as? J) ?? [:]
-        d.settings.cashBaseline = st["cash_baseline"].flatMap { Double("\($0)") }
-        d.settings.dticketPrice = st["dticket_price"].flatMap { Double("\($0)") } ?? 63
-        d.settings.hasSemesterticket = (st["has_semesterticket"] as? Bool) ?? false
-        d.settings.expectedIncome = st["expected_income"].flatMap { Double("\($0)") } ?? 0
-        d.settings.lastAutoRun = st["last_auto_run"] as? String
-        for a in (t["eb_accounts"] as? [J]) ?? [] {
-            guard let uid = a["uid"] as? String, let sid = a["session_id"] as? String else { continue }
-            d.ebAccounts.append(EBAccount(uid: uid, sessionId: sid, bank: a["bank"] as? String, name: a["name"] as? String,
-                                          iban: a["iban"] as? String, currency: a["currency"] as? String, validUntil: a["valid_until"] as? String,
-                                          lastSync: a["last_sync"] as? String, lastError: nil, syncedUntil: a["synced_until"] as? String,
-                                          balance: a["balance"].flatMap { Double("\($0)") }, balanceType: a["balance_type"] as? String,
-                                          balanceAt: a["balance_at"] as? String))
-        }
-        for (week, list) in (t["plans"] as? [String: [J]]) ?? [:] {
-            d.plans[week] = list.compactMap { c in
-                guard let id = c["id"] as? String, let key = c["key"] as? String else { return nil }
-                return ChallengeDef(id: id, key: key, type: c["type"] as? String ?? "max", target: Double("\(c["target"] ?? 0)") ?? 0,
-                                    unit: c["unit"] as? String ?? "eur", last: Double("\(c["last"] ?? 0)") ?? 0,
-                                    title: c["title"] as? String ?? "", detail: c["detail"] as? String ?? "")
-            }
-        }
-        if let eb = t["enablebanking"] as? J, let appId = eb["app_id"] as? String, let key = eb["key_pkcs1_der_b64"] as? String,
-           Data(base64Encoded: key) != nil {
-            d.settings.ebAppId = appId
-            Keychain.set(key, for: EB.keyItem)
-        }
-        tokenCacheValue = nil
-        try replaceAll(d)
-        upgradeData()
-        return ["transactions": d.transactions.count, "accounts": d.ebAccounts.count, "bank": d.settings.ebAppId != nil]
-    }
-
-    /// Everything on this phone as one file, for your own backup (Settings → Export backup).
+    /// Everything on this phone as one file, for a backup.
     func exportBackup() throws -> Data {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -278,11 +225,16 @@ extension LocalEngine {
 
     /// Sync if the last one was 6 or more hours ago (what the Mac did in the background).
     func syncIfDue(minAge: TimeInterval = 6 * 3600, userPresent: Bool = false) async -> Bool {
+        guard syncIsDue(minAge: minAge) else { return false }
+        let r = await syncAll(userPresent: userPresent)
+        return (r["synced"] as? Int ?? 0) > 0       // only when the bank really answered
+    }
+
+    func syncIsDue(minAge: TimeInterval) -> Bool {
         guard ebConfigured, !data.ebAccounts.isEmpty else { return false }
         let last = data.ebAccounts.compactMap { $0.lastSync.flatMap(Day.parseStamp) }.max()
             ?? data.settings.lastAutoRun.flatMap(Day.parseStamp)
         if let last, Date().timeIntervalSince(last) < minAge { return false }
-        _ = await syncAll(userPresent: userPresent)
         return true
     }
 }

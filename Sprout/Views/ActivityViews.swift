@@ -17,7 +17,7 @@ struct TransactionsView: View {
     }
 
     var body: some View {
-        List {
+        AppList {
             if items.isEmpty && !loading {
                 Text("No transactions in \(Dates.month(model.month)).").foregroundStyle(.secondary)
             }
@@ -37,7 +37,7 @@ struct TransactionsView: View {
         }
         .sheet(isPresented: $showAdd) { AddTransactionView { await load() } }
         .task(id: model.month) { await load() }
-        .refreshable { await load() }
+        .logoRefresh { await load() }
         .overlay { if loading && items.isEmpty { ProgressView() } }
     }
 
@@ -56,7 +56,8 @@ struct TransactionRow: View {
     let t: Transaction
     var onChange: () async -> Void
     var body: some View {
-        HStack(alignment: .firstTextBaseline) {
+        HStack(spacing: 12) {
+            StoreMark(store: t.merchant, raw: t.rawName, category: t.category, size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(t.merchant).font(.body.weight(.medium))
@@ -97,7 +98,7 @@ struct AddTransactionView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            AppForm {
                 TextField("Store or description", text: $desc)
                 TextField("Amount (€)", text: $amount)
                     #if os(iOS)
@@ -144,7 +145,7 @@ struct StoresView: View {
     @State private var recurring: [Recurring] = []
 
     var body: some View {
-        List {
+        AppList {
             Section {
                 Picker("Period", selection: $days) { Text("7 days").tag(7); Text("30 days").tag(30); Text("90 days").tag(90) }
                     .pickerStyle(.segmented)
@@ -157,7 +158,8 @@ struct StoresView: View {
                     ForEach(d.stores) { s in
                         NavigationLink { TransactionsView(merchant: s.merchant) } label: {
                             VStack(alignment: .leading, spacing: 6) {
-                                HStack {
+                                HStack(spacing: 10) {
+                                    StoreMark(store: s.merchant, category: s.category, size: 28)
                                     Text(s.merchant).font(.body.weight(.medium))
                                     Spacer()
                                     Text(Money.format(s.total)).monospacedDigit()
@@ -179,7 +181,7 @@ struct StoresView: View {
             if !recurring.isEmpty {
                 Section {
                     ForEach(recurring) { r in
-                        HStack { Text(r.merchant); Spacer(); Text("\(Money.format(r.monthly))/mo").monospacedDigit().foregroundStyle(.secondary) }
+                        HStack(spacing: 10) { StoreMark(store: r.merchant, category: r.category, size: 28); Text(r.merchant); Spacer(); Text("\(Money.format(r.monthly))/mo").monospacedDigit().foregroundStyle(.secondary) }
                     }
                 } header: { Text("Subscriptions & contracts") } footer: {
                     Text("About \(Money.format(recurring.reduce(0) { $0 + $1.monthly })) a month.")
@@ -189,7 +191,7 @@ struct StoresView: View {
         .navigationTitle("Stores")
         .screenBackground()
         .task(id: days) { await load() }
-        .refreshable { await load() }
+        .logoRefresh { await load() }
     }
 
     func load() async {
@@ -208,7 +210,7 @@ struct ReportsView: View {
     @Namespace private var zoom
 
     var body: some View {
-        List {
+        AppList {
             Section {
                 NavigationLink { ReportDetailView(week: "current").zoomFrom("current", in: zoom) } label: {
                     Label("This week so far", systemImage: "calendar")
@@ -235,7 +237,7 @@ struct ReportsView: View {
         .navigationTitle("Weekly reports")
         .screenBackground()
         .task { await load() }
-        .refreshable { await load() }
+        .logoRefresh { await load() }
     }
 
     func load() async {
@@ -264,7 +266,7 @@ struct ReportDetailView: View {
                         }
                     }
                     #if os(macOS)
-                    // Written summaries from Claude: Mac only. Sprout on iPhone doesn't send anything to Claude.
+                    // Written summaries from Claude: Mac only. Autarkic on iPhone doesn't send anything to Claude.
                     if r.complete {
                         if let note = r.coach {
                             Card(title: "Note from your coach") { Text(note).font(.callout) }
@@ -277,7 +279,7 @@ struct ReportDetailView: View {
                     Card(title: "Advice") { TipsList(tips: r.advice) }
                     Card(title: "Stores") {
                         ForEach(r.stores) { s in
-                            HStack { Text(s.merchant); Text("\(s.count)×").foregroundStyle(.secondary).font(.caption); Spacer(); Text(Money.format(s.total)).monospacedDigit() }
+                            HStack { StoreMark(store: s.merchant, category: s.category, size: 28); Text(s.merchant); Text("\(s.count)×").foregroundStyle(.secondary).font(.caption); Spacer(); Text(Money.format(s.total)).monospacedDigit() }
                         }
                     }
                     Card(title: "Categories") {

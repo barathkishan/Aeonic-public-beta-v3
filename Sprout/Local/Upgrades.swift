@@ -1,9 +1,8 @@
 import Foundation
 
-/// Data upgrades for saved data. Nothing personal is built into the app.
+/// Upgrades for data saved by an earlier version. Nothing personal is built into this app.
 extension LocalEngine {
-
-    /// Store names an older version of Sprout used for two companies at once ("ChatGPT / Claude"): name
+    /// Store names an older version of Autarkic used for two companies at once ("ChatGPT / Claude"): name
     /// each payment again from the bank's text, so a Claude payment says Claude.
     func renameOldStores() {
         let old: Set<String> = ["ChatGPT / Claude"]
@@ -37,14 +36,5 @@ extension LocalEngine {
         }
         data.settings.insuranceMoved = true
         try? commit()
-    }
-
-    enum SetupResult { case alreadyReady }
-
-    /// This version of Sprout ships with no data or bank keys built in: each person enters their own
-    /// Enable Banking application ID and key in Settings (or on the Welcome screen).
-    func applyBundledSetupIfNeeded() throws -> SetupResult {
-        upgradeData()
-        return .alreadyReady
     }
 }

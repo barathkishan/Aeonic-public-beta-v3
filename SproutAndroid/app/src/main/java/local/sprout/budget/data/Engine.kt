@@ -46,7 +46,7 @@ fun newId(): String = UUID.randomUUID().toString()
  * Call it from one thread only (AppModel does).
  */
 class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealHttp) {
-    var data: LocalData = store.load()
+    var data: LocalData = store.load().also { Categorize.custom = it.customCategories.toList() }
         private set
     private var effective: List<Tx>? = null
     internal var syncInFlight = false
@@ -54,6 +54,7 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
 
     fun commit() {
         effective = null
+        Categorize.custom = data.customCategories.toList()
         store.save(data)
     }
 
@@ -65,6 +66,7 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
     fun eraseAll() {
         data = LocalData()
         effective = null
+        Categorize.custom = emptyList()
         tokenCache = null
         store.file.parentFile?.listFiles { f -> f.name.startsWith("sprout-data") }?.forEach { it.delete() }
         secrets.set(EB.KEY, null)
@@ -114,8 +116,11 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
                 if (known != "other" && known != "income") auto = known
             }
             var cat = t.categoryOverride ?: data.merchantRules[merchant] ?: auto
-            // Spending the bank hasn't booked yet waits in Pending, then takes its real category.
-            if (t.pending && t.amount < 0 && Categorize.isSpending(cat)) cat = "pending"
+            // Spending the bank hasn't booked yet waits in Pending, then takes its real category, unless you've
+            // already chosen one: then it shows there straight away.
+            val pick = data.categoryPicks[t.id]?.category?.takeIf { Categorize.group(it).isNotEmpty() }
+            if (pick != null) cat = pick
+            else if (t.pending && t.amount < 0 && Categorize.isSpending(cat)) cat = "pending"
             val sp = splits[t.id]
             Tx(t.id, t.date, if (sp != null) min(0.0, r2(t.amount + sp.owed)) else t.amount, t.rawName, merchant, t.source,
                 t.pending, cat, t.createdAt, t.amount, sp?.people)
@@ -137,6 +142,8 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
     fun setCategory(id: String, category: String) {
         if (category !in Categorize.ids) throw AppError("Unknown category.")
         val t = data.transactions.firstOrNull { it.id == id } ?: throw AppError("That transaction is gone.")
+        // Not booked yet: the bank replaces it once it is, so remember the choice for the booked one.
+        if (t.pending) return pickCategory(id, category)
         t.categoryOverride = category
         commit()
     }
@@ -233,11 +240,15 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
     // ---- Budgets and months ----
 
     fun budgets(): Map<String, Double> = Categorize.defaultBudgets + data.budgets
-    fun saveBudgets(b: Map<String, Double>) {
+    /** total: one limit for the month; 0 goes back to adding up the categories. Null leaves it as it is. */
+    fun saveBudgets(b: Map<String, Double>, total: Double? = null) {
+        if (total != null) data.totalBudget = if (total > 0) r2(total) else null
         b.forEach { (k, v) -> if (k in Categorize.ids && k != "income") data.budgets[k] = max(0.0, v) }
         commit()
     }
-    fun spendBudgetTotal(b: Map<String, Double>) = b.filterKeys { Categorize.isSpending(it) }.values.sum()
+    /** What you can spend this month: your total budget if you set one, otherwise your categories added up. */
+    fun spendBudgetTotal(b: Map<String, Double>) = data.totalBudget?.takeIf { it > 0 } ?: categoryBudgetTotal(b)
+    fun categoryBudgetTotal(b: Map<String, Double>) = b.filterKeys { Categorize.isSpending(it) }.values.sum()
     fun weeklyAllowance(b: Map<String, Double>) = spendBudgetTotal(b) * 12 / 52
 
     class MonthSplit(val bills: Double, val everyday: Double, val billBudget: Double, val everydayBudget: Double)
@@ -262,7 +273,8 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
         val spendBudget = spendBudgetTotal(b)
         val withBalance = data.ebAccounts.filter { it.balance != null }.sortedBy { (it.bank ?: "") + (it.name ?: "") }
         return AppState(
-            month = month, today = today, summary = s, budgets = b, spendBudget = spendBudget, daysLeft = daysLeft,
+            month = month, today = today, summary = s, budgets = b, spendBudget = spendBudget, totalBudget = data.totalBudget,
+            categoryBudget = r2(categoryBudgetTotal(b)), daysLeft = daysLeft,
             remaining = r2(spendBudget - s.spent), ebConfigured = ebConfigured, accounts = bankAccounts(),
             // Money from the last 10 days of a month is for the next one, so it's never counted twice.
             incomeForMonth = r2(summarize(Day.add(start, -10), Day.add(end, -10)).income),
@@ -345,6 +357,27 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
         commit()
     }
 
+    /** Change someone-owes-me money, or who you split a bill with. */
+    fun editOwed(id: String, who: String?, note: String?, amount: Double?, date: String?, cash: Boolean?) {
+        val s = data.splits.firstOrNull { it.id == id } ?: throw AppError("That's already gone.")
+        val name = who?.trim()
+        if (name != null && s.manual && name.isEmpty()) throw AppError("Enter who owes you.")
+        val v = amount?.let(::r2)
+        if (s.manual && v != null) {
+            if (v <= 0 || v > 20000) throw AppError("Enter how much they owe you.")
+            if (v < s.paidBack) throw AppError("They've already paid back €${cents(s.paidBack)}.")
+        }
+        if (s.manual && date != null) checkDate(date)
+        if (name != null) { if (s.manual) s.merchant = name; s.with = name.ifEmpty { null } }
+        if (s.manual) {
+            if (note != null) s.note = note.trim().ifEmpty { null }
+            if (v != null) { s.total = v; s.owed = v }
+            if (date != null) s.date = date
+            if (cash != null) s.lentCash = cash
+        }
+        commit()
+    }
+
     fun undoSettle(id: String) {
         val s = split(id)
         val last = s.payments.removeLastOrNull2() ?: return
@@ -422,6 +455,29 @@ class Engine(val store: LocalStore, val secrets: Secrets, val http: Http = RealH
             }
         }
         data.borrows += b
+        commit()
+    }
+
+    /** Change something a friend paid for. Anything you've already settled stays settled. */
+    fun editBorrow(id: String, with: String?, store: String?, category: String?, total: Double?, people: Int?, date: String?) {
+        val b = data.borrows.firstOrNull { it.txId == id } ?: throw AppError("That's already gone.")
+        val t = data.transactions.firstOrNull { it.id == id } ?: throw AppError("That's already gone.")
+        if (total != null && (total <= 0 || total > 20000)) throw AppError("Enter what they paid.")
+        if (people != null && people !in 1..50) throw AppError("Share it between 1 and 50 people.")
+        val share = r2(r2(total ?: b.total) / (people ?: b.people))
+        val paid = r2(b.payments.sumOf { it.amount })
+        if (share <= 0) throw AppError("Your part is less than a cent.")
+        if (share < paid) throw AppError("You've already settled €${cents(paid)} of it.")
+        if (category != null && (!Categorize.isSpending(category) || category == "pending")) throw AppError("Choose a category.")
+        if (store != null && store.isBlank()) throw AppError("Choose the store.")
+        if (date != null) checkDate(date)
+        if (with != null) b.with = with.trim().ifEmpty { null }
+        if (total != null) b.total = r2(total)
+        if (people != null) b.people = people
+        if (category != null) t.categoryOverride = category
+        if (store != null) data.storePicks[id] = store.trim()
+        if (date != null) t.date = date
+        t.amount = -share
         commit()
     }
 

@@ -165,9 +165,12 @@ fun Engine.importFile(bytes: ByteArray): ImportResult {
         .getOrElse { throw AppError("That isn't a Sprout backup or transfer file.") }
     if (t.str("format") == "sprout-transfer-1") return importTransfer(t)
     if (t["transactions"] !is JsonArray || t["settings"] !is JsonObject) throw AppError("That isn't a Sprout backup or transfer file.")
-    val d = runCatching { sproutJson.decodeFromJsonElement(LocalData.serializer(), t) }.getOrElse { throw AppError("That backup looks damaged.") }
+    return restore(runCatching { sproutJson.decodeFromJsonElement(LocalData.serializer(), t) }.getOrElse { throw AppError("That backup looks damaged.") })
+}
+
+/** Puts a backup in place of what's on this phone. The bank's access key stays as it is: it's never in a backup. */
+fun Engine.restore(d: LocalData): ImportResult {
     d.settings.ebPending = null
-    // The key isn't in backups: keep this phone's own bank access.
     if (secrets.get(EB.KEY) != null) d.settings.ebAppId = data.settings.ebAppId
     replaceAll(d)
     return ImportResult(d.transactions.size, ebConfigured)

@@ -25,13 +25,14 @@ struct Tx {
     }
 }
 
-/// Sprout's engine, running on the phone. Port of ledger.py, insights.py, csv_import.py and enablebanking.py.
+/// Autarkic's engine, running on the phone. Port of ledger.py, insights.py, csv_import.py and enablebanking.py.
 /// One actor owns the data, so a background sync and the screens never write at the same time.
 actor LocalEngine {
     let store: LocalStore
     var data: LocalData
     private var effective: [Tx]?
     var syncInFlight = false             // one bank sync at a time
+    var lastSyncResult: J = ["added": 0, "synced": 0, "errors": [String]()]
     var tokenCacheValue: (String, Date)?   // Enable Banking token, reused for its hour
 
     init(store: LocalStore = LocalStore()) {
@@ -72,7 +73,7 @@ actor LocalEngine {
         var (merchant, auto) = Categorize.identify(raw, amount, hint: hint)
         if let f = fallback, Categorize.ids.contains(f), auto == "other" || auto == "income",
            !(auto == "income" && f != "income" && amount > 0) {
-            auto = f  // the bank's own category, when Sprout doesn't know the store
+            auto = f  // the bank's own category, when Autarkic doesn't know the store
         }
         let key = dedupeKey(d, amount, raw)
         // Bank feeds carry their own IDs and update in place; files and hand entries are matched by content.
@@ -227,7 +228,14 @@ actor LocalEngine {
         return b
     }
 
+    /// What you can spend this month: your total budget if you set one, otherwise your categories added up.
     func spendBudgetTotal(_ b: [String: Double]) -> Double {
+        if let t = data.totalBudget, t > 0 { return t }
+        return categoryBudgetTotal(b)
+    }
+
+    /// Your Needs and Wants category budgets added up.
+    func categoryBudgetTotal(_ b: [String: Double]) -> Double {
         b.filter { ["needs", "wants"].contains(Categorize.group[$0.key] ?? "") }.values.reduce(0, +)
     }
 

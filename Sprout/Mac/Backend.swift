@@ -3,13 +3,13 @@ import AppKit
 import Foundation
 import ServiceManagement
 
-/// Runs Sprout's Python engine (bank sync, reports, data) in the background while the Mac app is open,
-/// and announces it on the local network so the iPhone app can find it.
+/// Runs Autarkic's Python engine (bank sync, reports, data) in the background while the Mac app is open,
+/// for this Mac only.
 @MainActor
 final class Backend: ObservableObject {
     static let port: Int32 = 5173
-    /// Folder that holds app.py and .venv. Set once in Settings; defaults to ~/Sprout/campus-cash.
-    static let defaultFolder = (NSHomeDirectory() as NSString).appendingPathComponent("Sprout/campus-cash")
+    /// Folder that holds app.py and .venv. Set once in Settings; defaults to ~/Autarkic/campus-cash.
+    static let defaultFolder = (NSHomeDirectory() as NSString).appendingPathComponent("Autarkic/campus-cash")
 
     enum Status: Equatable { case starting, running(network: Bool), failed(String) }
 
@@ -44,18 +44,19 @@ final class Backend: ObservableObject {
         if let lan = await probe() {
             // Already running (started by a previous launch or by hand): reuse it.
             status = .running(network: lan)
-            publish()
+            if lan { publish() }     // only announced on the network if it was started for it
             return
         }
         let python = URL(fileURLWithPath: folder).appendingPathComponent(".venv/bin/python")
         let script = URL(fileURLWithPath: folder).appendingPathComponent("app.py")
         guard FileManager.default.isExecutableFile(atPath: python.path), FileManager.default.fileExists(atPath: script.path) else {
-            status = .failed("Couldn't find Sprout's engine in \(folder). Choose the Sprout folder in Settings.")
+            status = .failed("Couldn't find Autarkic's engine in \(folder). Choose the Autarkic folder in Settings.")
             return
         }
         let p = Process()
         p.executableURL = python
-        p.arguments = ["-W", "ignore", script.path, "--lan"]
+        // Only this Mac can reach the engine. The iPhone keeps its own data now, so nothing needs the network.
+        p.arguments = ["-W", "ignore", script.path]
         p.currentDirectoryURL = URL(fileURLWithPath: folder)
         var env = ProcessInfo.processInfo.environment
         env["PORT"] = String(Backend.port)
@@ -70,19 +71,19 @@ final class Backend: ObservableObject {
             Task { @MainActor in
                 guard let self, self.process === proc else { return }
                 self.process = nil
-                self.status = .failed("Sprout's engine stopped (code \(proc.terminationStatus)). See the log for details.")
+                self.status = .failed("Autarkic's engine stopped (code \(proc.terminationStatus)). See the log for details.")
             }
         }
         do { try p.run() } catch {
-            status = .failed("Couldn't start Sprout's engine: \(error.localizedDescription)")
+            status = .failed("Couldn't start Autarkic's engine: \(error.localizedDescription)")
             return
         }
         process = p
         for _ in 0..<40 {  // up to ~10 s
             try? await Task.sleep(for: .milliseconds(250))
-            if let lan = await probe() { status = .running(network: lan); publish(); return }
+            if let lan = await probe() { status = .running(network: lan); if lan { publish() }; return }
         }
-        status = .failed("Sprout's engine didn't answer. See the log for details.")
+        status = .failed("Autarkic's engine didn't answer. See the log for details.")
     }
 
     func restart() async {
@@ -110,7 +111,7 @@ final class Backend: ObservableObject {
     private func publish() {
         guard bonjour == nil else { return }
         let name = Host.current().localizedName ?? "Mac"
-        let s = NetService(domain: "local.", type: "_sprout._tcp.", name: "Sprout on \(name)", port: Backend.port)
+        let s = NetService(domain: "local.", type: "_sprout._tcp.", name: "Autarkic on \(name)", port: Backend.port)
         s.publish()
         bonjour = s
     }

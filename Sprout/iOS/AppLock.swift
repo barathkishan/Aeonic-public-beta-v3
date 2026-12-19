@@ -4,10 +4,10 @@ import LocalAuthentication
 import SwiftUI
 import UIKit
 
-// Unlocking Sprout: Face ID first, then Sprout's own 4-digit passcode, typed right here in the app. (iOS doesn't let
+// Unlocking Autarkic: Face ID first, then Autarkic's own 4-digit passcode, typed right here in the app. (iOS doesn't let
 // apps check the iPhone's passcode on their own screen.) The iPhone passcode is the way back in if you forget it.
 
-/// Sprout's passcode. Only a salted hash is kept, in this iPhone's Keychain.
+/// Autarkic's passcode. Only a salted hash is kept, in this iPhone's Keychain.
 enum AppPasscode {
     static let length = 4
     static let maxFails = 5
@@ -119,7 +119,7 @@ struct CreatePasscode: View {
     @State private var first: String?
     @State private var mismatch = false
     var body: some View {
-        PasscodePad(title: first == nil ? "Create a Sprout passcode" : "Type it again",
+        PasscodePad(title: first == nil ? "Create an Autarkic passcode" : "Type it again",
                     message: mismatch ? "Those didn't match. Start again." : "You'll use it when Face ID doesn't recognise you.", warn: mismatch) { code in
             guard let f = first else { first = code; mismatch = false; return true }
             guard f == code else { first = nil; mismatch = true; return false }
@@ -139,6 +139,8 @@ struct LockScreen: View {
     @State private var busy = false
     @State private var asked = false            // Face ID asks by itself once
     @State private var noPhonePasscode = false
+    @State private var ready = false            // the button comes in once the logo has settled
+    @State private var whole = AppRouter.shared.opening   // straight after launch the maker credit fades out here
     private var blocked: Bool { fails >= AppPasscode.maxFails }
 
     var body: some View {
@@ -146,12 +148,22 @@ struct LockScreen: View {
             Theme.bg.ignoresSafeArea()
             switch stage {
             case .face:
-                VStack(spacing: 18) {
-                    SproutLogo().frame(width: 72, height: 72)
-                    Text("Sprout is locked").font(.title3.weight(.semibold))
-                    Button { faceID() } label: { Label("Unlock with Face ID", systemImage: "faceid") }.buttonStyle(.ink).disabled(busy)
+                // Exactly where the launch screen leaves them, so opening the app flows straight into the lock.
+                VStack(spacing: LaunchLayout.gap) {
+                    AutarkicLogo().frame(width: LaunchLayout.logo, height: LaunchLayout.logo)
+                    AutarkicWordmark(height: LaunchLayout.word)
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                .offset(y: LaunchLayout.offset)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .overlay(alignment: .bottom) {
+                    ZStack(alignment: .bottom) {
+                        if whole { ParallaxCredit(moves: false).padding(.bottom, LaunchLayout.credit).opacity(ready ? 0 : 1) }
+                        Button { faceID() } label: { Label("Unlock with Face ID", systemImage: "faceid") }
+                            .buttonStyle(.ink).disabled(busy).padding(.bottom, 36).opacity(ready ? 1 : 0)
+                    }
+                }
+                .transition(.opacity)
+                .task { try? await Task.sleep(for: .seconds(0.25)); withAnimation(.easeOut(duration: 0.3)) { ready = true } }
             case .code:
                 VStack(spacing: 22) {
                     PasscodePad(title: "Enter your passcode", message: codeMessage, warn: fails > 0, faceID: blocked ? nil : { faceID() }) { code in
@@ -204,6 +216,11 @@ struct LockScreen: View {
     private func open() {
         AppPasscode.fails = 0
         if !AppPasscode.isSet && !UserDefaults.standard.bool(forKey: AppPasscode.skipped) { stage = .create; return }
+        unlock()
+    }
+
+    private func unlock() {
+        router.opening = false
         withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { router.locked = false }
     }
 
@@ -213,7 +230,7 @@ struct LockScreen: View {
 
     private func faceID() {
         let ctx = LAContext()
-        ctx.localizedFallbackTitle = ""         // Sprout's own passcode screen comes next
+        ctx.localizedFallbackTitle = ""         // Autarkic's own passcode screen comes next
         guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { usePasscode(); return }
         busy = true
         ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your budget") { ok, error in
@@ -228,7 +245,7 @@ struct LockScreen: View {
         }
     }
 
-    /// The iPhone's passcode, on Apple's screen: for a forgotten Sprout passcode, or before you've made one.
+    /// The iPhone's passcode, on Apple's screen: for a forgotten Autarkic passcode, or before you've made one.
     private func phonePasscode() {
         let ctx = LAContext()
         var error: NSError?

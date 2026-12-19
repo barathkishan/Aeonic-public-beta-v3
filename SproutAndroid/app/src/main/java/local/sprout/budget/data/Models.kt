@@ -24,6 +24,14 @@ data class StoredTx(
     var createdAt: String = "",
 )
 
+/** A category you made yourself. The icon is an SF Symbol name, so iPhone backups open here too. */
+@Serializable
+data class CustomCategory(val id: String, val label: String, val group: String, val icon: String = "tag.fill", val color: String = "30D158")
+
+/** The category you chose for a payment the bank hasn't booked yet. */
+@Serializable
+data class CategoryPick(val category: String, val date: String, val amount: Double, val createdAt: String)
+
 @Serializable
 data class StoredGoal(var id: String, var name: String, var target: Double, var saved: Double = 0.0, var due: String? = null)
 
@@ -86,8 +94,8 @@ data class BillSplit(
     var with: String? = null,
     val payments: MutableList<SplitPayment> = mutableListOf(),
     val createdAt: String,
-    val note: String? = null,
-    val lentCash: Boolean? = null,
+    var note: String? = null,
+    var lentCash: Boolean? = null,
 ) {
     val manual get() = txId.startsWith("owed:")
     val paidBack get() = r2(payments.sumOf { it.amount })
@@ -102,9 +110,9 @@ data class BillSplit(
 @Serializable
 data class Borrow(
     val txId: String,
-    val with: String? = null,
-    val total: Double,
-    val people: Int,
+    var with: String? = null,
+    var total: Double,
+    var people: Int,
     val payments: MutableList<SplitPayment> = mutableListOf(),
     val createdAt: String,
 )
@@ -122,6 +130,9 @@ data class LocalData(
     val splits: MutableList<BillSplit> = mutableListOf(),
     val borrows: MutableList<Borrow> = mutableListOf(),
     val storePicks: MutableMap<String, String> = mutableMapOf(),
+    val customCategories: MutableList<CustomCategory> = mutableListOf(),
+    val categoryPicks: MutableMap<String, CategoryPick> = mutableMapOf(),
+    var totalBudget: Double? = null,          // one limit for all spending each month; null = your categories added up
 )
 
 // ---- What the screens show. ----
@@ -161,7 +172,7 @@ data class BankAccount(
 
 data class AppState(
     val month: String, val today: String, val summary: Summary, val budgets: Map<String, Double>,
-    val spendBudget: Double, val daysLeft: Int, val remaining: Double,
+    val spendBudget: Double, val totalBudget: Double?, val categoryBudget: Double, val daysLeft: Int, val remaining: Double,
     val ebConfigured: Boolean, val accounts: List<BankAccount>, val incomeForMonth: Double,
     val owedToYou: Double, val hasData: Boolean, val cash: CashWallet,
     val balanceTotal: Double?, val balances: List<BalanceAccount>,

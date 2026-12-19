@@ -15,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
@@ -39,6 +40,9 @@ import kotlin.math.*
 
 class Slice(val id: String, val value: Double, val color: Color)
 
+/** A slightly lighter shade, for the gentle gradient across each slice. */
+private fun Color.lighter() = Color(red * 0.85f + 0.15f, green * 0.85f + 0.15f, blue * 0.85f + 0.15f)
+
 /** A donut whose slices sweep in. Tap one to open it. */
 @Composable
 fun Donut(items: List<Slice>, size: Dp, thickness: Dp, label: String, onPick: ((String) -> Unit)? = null, middle: @Composable () -> Unit = {}) {
@@ -47,6 +51,11 @@ fun Donut(items: List<Slice>, size: Dp, thickness: Dp, label: String, onPick: ((
     val total = items.sumOf { it.value }.coerceAtLeast(0.0001)
     val pick by rememberUpdatedState(onPick)
     val current by rememberUpdatedState(items)
+    val scope = rememberCoroutineScope()
+    val view = androidx.compose.ui.platform.LocalView.current
+    // The slice you tap lifts out and the others fade, then what it opens zooms in (as on iPhone).
+    var picked by remember { mutableStateOf<String?>(null) }
+    val lift by animateFloatAsState(if (picked != null) 1f else 0f, iosSpring(), label = "lift")
     Box(Modifier.size(size).semantics { contentDescription = label }, Alignment.Center) {
         Canvas(Modifier.fillMaxSize().pointerInput(Unit) {
             detectTapGestures { p ->
@@ -56,16 +65,42 @@ fun Donut(items: List<Slice>, size: Dp, thickness: Dp, label: String, onPick: ((
                 val turn = (atan2(dx, -dy) / (2 * PI) + 1) % 1
                 var at = 0.0
                 val sum = current.sumOf { it.value }
-                current.firstOrNull { at += it.value / sum; turn < at }?.let { pick?.invoke(it.id) }
+                current.firstOrNull { at += it.value / sum; turn < at }?.let { s ->
+                    picked = s.id
+                    Haptic.selection(view)
+                    scope.launch { delay(120); pick?.invoke(s.id); delay(900); picked = null }
+                }
             }
         }) {
+            // Each slice is a band with softly rounded corners and a small gap, like the iPhone's.
             val w = thickness.toPx()
+            val r = minOf(6.dp.toPx(), w / 3)
+            val outer = this.size.width / 2 - r / 2
+            val inner = this.size.width / 2 - w + r / 2
+            val c = Offset(this.size.width / 2, this.size.height / 2)
             var at = -90f
             for (s in items) {
+                val on = picked == s.id
+                val dim = if (picked != null && !on) 1f - 0.7f * lift else 1f
+                val grow2 = if (on) 1f + 0.04f * lift else 1f
                 val sweep = (s.value / total * 360).toFloat() * grow.value
-                val gap = if (items.size == 1) 0f else min(1.6f, sweep * 0.2f)
-                drawArc(s.color, at + gap / 2, sweep - gap, false, Offset(w / 2, w / 2), Size(this.size.width - w, this.size.height - w), style = Stroke(w))
                 at += sweep
+                if (sweep < 0.05f) continue
+                val whole = items.size == 1
+                val gapDeg = if (whole) 0f else Math.toDegrees(((2.dp.toPx() + r) / inner).toDouble()).toFloat()
+                val a0 = at - sweep + gapDeg / 2
+                val a1 = at - gapDeg / 2
+                if (a1 <= a0) { drawArc(s.color, at - sweep, sweep, false, Offset(w / 2, w / 2), Size(this.size.width - w, this.size.height - w), style = Stroke(w * 0.6f)); continue }
+                val band = Path().apply {
+                    arcTo(androidx.compose.ui.geometry.Rect(c, outer), a0, a1 - a0, true)
+                    arcTo(androidx.compose.ui.geometry.Rect(c, inner), a1, a0 - a1, false)
+                    close()
+                }
+                val brush = Brush.linearGradient(listOf(s.color.lighter(), s.color))
+                scale(grow2, c) {
+                    drawPath(band, brush, alpha = dim)
+                    drawPath(band, brush, alpha = dim, style = Stroke(r, join = StrokeJoin.Round))
+                }
             }
         }
         middle()
@@ -137,7 +172,7 @@ fun SpendLineCard() {
     val p = pal
     SCard("Everyday spending") {
         Column {
-            T(Money.format(value), size = 32.sp, weight = FontWeight.Bold, color = if (future) p.second else p.text)
+            Num(Money.format(value), 34.sp, color = if (future) p.second else p.text)
             val diff = value - before.getOrElse(day) { before.last() }
             Text(buildAnnotatedString {
                 append("Day ${day + 1}")
@@ -208,28 +243,75 @@ fun SproutLogo(size: Dp, stem: Float = 1f, small: Float = 1f, big: Float = 1f) =
 }
 
 @Composable
-fun Splash(onDone: () -> Unit) {
+fun Splash(onReveal: () -> Unit, onGone: () -> Unit) {
+    val glow = remember { Animatable(0f) }
     val stem = remember { Animatable(0f) }
     val small = remember { Animatable(0f) }
     val big = remember { Animatable(0f) }
-    val word = remember { Animatable(0f) }
-    val out = remember { Animatable(1f) }
+    val letters = List(6) { remember { Animatable(0f) } }
+    val tagline = remember { Animatable(0f) }
+    val out = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        launch { stem.animateTo(1f, tween(450)) }
-        launch { delay(280); small.animateTo(1f, spring(0.6f, Spring.StiffnessLow)) }
-        launch { delay(400); big.animateTo(1f, spring(0.6f, Spring.StiffnessLow)) }
-        delay(500)
-        word.animateTo(1f, tween(600))
-        delay(250)
-        out.animateTo(0f, tween(250))
-        onDone()
+        launch { glow.animateTo(1f, tween(900, easing = { 1 - (1 - it) * (1 - it) })) }
+        launch { delay(100); stem.animateTo(1f, tween(450, easing = { 1 - (1 - it) * (1 - it) })) }
+        launch { delay(380); small.animateTo(1f, iosSpring(0.55f, 0.62f)) }
+        launch { delay(520); big.animateTo(1f, iosSpring(0.6f, 0.6f)) }
+        letters.forEachIndexed { i, a -> launch { delay(620L + i * 60L); a.animateTo(1f, iosSpring(0.4f, 0.8f)) } }
+        delay(1050)
+        tagline.animateTo(1f, tween(400, easing = { 1 - (1 - it) * (1 - it) }))
+        onReveal()
+        out.animateTo(1f, iosSpring(0.7f, 0.9f))
+        onGone()
     }
-    Box(Modifier.fillMaxSize().alpha(out.value).background(pal.bg).pointerInput(Unit) {}, Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            SproutLogo(110.dp, stem.value, small.value, big.value)
-            T("Sprout", Modifier.alpha(word.value), 34.sp, FontWeight.Bold)
-            Small("Watch your money grow", Modifier.alpha(word.value))
+    Box(Modifier.fillMaxSize().graphicsLayer {
+        alpha = 1f - out.value.coerceIn(0f, 1f)
+        val s = 1f + 0.12f * out.value; scaleX = s; scaleY = s
+        translationY = -40.dp.toPx() * out.value
+    }.background(pal.bg).pointerInput(Unit) {}, Alignment.Center) {
+        // A soft green light blooms behind the logo.
+        Canvas(Modifier.size(380.dp).offset(y = (-54).dp).graphicsLayer { val s = 0.4f + 0.6f * glow.value; scaleX = s; scaleY = s; alpha = glow.value }) {
+            drawCircle(Brush.radialGradient(listOf(Brand.copy(alpha = 0.28f), BrandLight.copy(alpha = 0.1f), Color.Transparent), radius = size.minDimension / 2))
         }
+        Column(Modifier.offset(y = (-20).dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            SproutLogo(110.dp, stem.value, small.value, big.value)
+            // "Sprout" writes itself in, letter by letter: each one rises, sharpens and appears.
+            Row {
+                "Sprout".forEachIndexed { i, ch ->
+                    val a = letters[i].value
+                    Text(ch.toString(), Modifier.graphicsLayer { alpha = a.coerceIn(0f, 1f); translationY = (1 - a) * 12.dp.toPx() }
+                        .then(if (android.os.Build.VERSION.SDK_INT >= 31 && a < 1f) Modifier.blur(((1 - a) * 6).dp) else Modifier),
+                        color = pal.text, fontSize = 34.sp, fontWeight = FontWeight.Bold, fontFamily = Fonts.money)
+                }
+            }
+            Small("Watch your money grow", Modifier.graphicsLayer { alpha = tagline.value; translationY = (1 - tagline.value) * 6.dp.toPx() })
+        }
+        // Maker credit, like Anthropic under Claude: sits at the bottom while Sprout grows in the middle.
+        ParallaxCredit(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 28.dp))
+    }
+}
+
+/** The Parallax mark: three rounded layers that start stacked and slide apart at different speeds. */
+@Composable
+fun ParallaxCredit(modifier: Modifier = Modifier) {
+    val shown = remember { Animatable(0f) }
+    val spread = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        launch { delay(200); shown.animateTo(1f, tween(500)) }
+        delay(350); spread.animateTo(1f, spring(0.7f, Spring.StiffnessLow))
+    }
+    val ink = pal.text
+    Row(modifier.alpha(shown.value).offset(y = (8 * (1 - shown.value)).dp).semantics { contentDescription = "Parallax" }, Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+        Canvas(Modifier.size(24.dp)) {
+            val s = size.minDimension
+            val side = s * 0.62f
+            val step = s * 0.19f
+            for (i in 0..2) {
+                val depth = (i - 1).toFloat()
+                val o = Offset((s - side) / 2 + depth * step * spread.value, (s - side) / 2 - depth * step * spread.value)
+                drawRoundRect(ink.copy(alpha = listOf(0.22f, 0.5f, 1f)[i]), o, Size(side, side), androidx.compose.ui.geometry.CornerRadius(s * 0.17f))
+            }
+        }
+        Text("Parallax", color = ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.4.sp)
     }
 }
 
@@ -238,7 +320,8 @@ fun Splash(onDone: () -> Unit) {
 fun Confetti(trigger: Int) {
     val t = remember { Animatable(0f) }
     val first = remember { trigger }
-    LaunchedEffect(trigger) { if (trigger != first) { t.snapTo(0f); t.animateTo(2.8f, tween(2800, easing = LinearEasing)); t.snapTo(0f) } }
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(trigger) { if (trigger != first) { Haptic.success(view); t.snapTo(0f); t.animateTo(2.8f, tween(2800, easing = LinearEasing)); t.snapTo(0f) } }
     if (t.value == 0f) return
     val colors = pal.run { listOf(accent, sky, orange, pink, amber, violet) }
     Canvas(Modifier.fillMaxSize()) {

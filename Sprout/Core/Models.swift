@@ -1,6 +1,6 @@
 import Foundation
 
-// Shapes of the JSON the Sprout server returns. Keys arrive in snake_case and are
+// Shapes of the JSON the Autarkic server returns. Keys arrive in snake_case and are
 // converted by the decoder (by_cat -> byCat, safe_per_day -> safePerDay, ...).
 
 struct Category: Codable, Identifiable, Hashable {
@@ -96,6 +96,8 @@ struct AppState: Codable {
     let summary: Summary
     let budgets: [String: Double]
     let spendBudget: Double
+    let totalBudget: Double?    // one limit for the month, if you set one
+    let categoryBudget: Double? // your Needs and Wants budgets added up
     let daysLeft: Int
     let safePerDay: Double?
     let remaining: Double
@@ -114,7 +116,7 @@ struct AppState: Codable {
     let owedToYou: Double?      // your friends' part of bills you split
     let incomeForMonth: Double? // money for this month, counting the last 10 days of the month before
 
-    /// Categories you can pick or budget for (Pending is set by Sprout until the bank books a payment).
+    /// Categories you can pick or budget for (Pending is set by Autarkic until the bank books a payment).
     var choices: [Category] { categories.filter { $0.id != "pending" } }
     func label(for category: String) -> String {
         categories.first { $0.id == category }?.label ?? category.capitalized

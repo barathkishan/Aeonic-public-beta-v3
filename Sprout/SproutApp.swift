@@ -15,9 +15,13 @@ struct SproutApp: App {
     @StateObject private var backend = Backend()
     #endif
 
+    #if os(iOS)
+    init() { UIRefreshControl.appearance().tintColor = .clear }      // the logo takes its place (see LogoRefresh)
+    #endif
+
     var body: some Scene {
         #if os(macOS)
-        Window("Sprout", id: "main") {
+        Window("Autarkic", id: "main") {
             // Same interface as the website, running inside the app.
             MacWebRoot()
                 .environmentObject(model)
@@ -44,7 +48,7 @@ struct SproutApp: App {
         MenuBarExtra {
             MenuBarContent().environmentObject(model)
         } label: {
-            Image(systemName: "leaf.fill")
+            Image(systemName: "triangle")
         }
         .menuBarExtraStyle(.window)
         #else
@@ -55,8 +59,9 @@ struct SproutApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: model.cameBack(); Task { await model.openedSync(); model.checkRecap() }
+            case .active: AppRouter.shared.iconMessage = false; model.cameBack(); Task { await model.openedSync(); model.checkRecap() }
             case .background:
+                AppRouter.shared.iconMessage = false
                 model.wentAway()
                 Task { try? await model.shielded { await CloudBackup.shared.backUp(engine: model.engine); await GoogleSync.shared.save(engine: model.engine) } }   // a fresh copy whenever you leave
                 BackgroundSync.schedule()
@@ -103,7 +108,9 @@ struct RootView: View {
     @EnvironmentObject var model: AppModel
     @State private var selection: Pane? = .overview
     @State private var splash = true
+    @State private var built = false        // the tabs are built once the launch drawing is under way
     @AppStorage(Appearance.key) private var appearance = Appearance.dark.rawValue  // mostly dark by default
+    @AppStorage(Palette.key, store: Palette.store) private var palette = ""      // another scheme redraws every tab
     #if os(iOS)
     @ObservedObject private var router = AppRouter.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -122,13 +129,21 @@ struct RootView: View {
     private var shield: Shield.Cover {
         if splash || !model.isPaired { return .none }
         if router.locked && Prefs.on(Prefs.faceID) { return .lock }
-        return scenePhase == .active ? .none : .privacy
+        return scenePhase == .active || (scenePhase == .inactive && router.iconMessage) ? .none : .privacy
     }
     #endif
 
     private func endSplash() {
         guard splash else { return }
-        withAnimation(.spring(response: 0.7, dampingFraction: 0.9)) { splash = false }
+        built = true
+        // Behind the lock there's nothing to fade: it shows the same logo in the same place.
+        #if os(iOS)
+        if router.locked && Prefs.on(Prefs.faceID) && model.isPaired { splash = false; model.launchShown(); return }
+        #endif
+        withAnimation(.easeOut(duration: 0.3)) { splash = false }
+        #if os(iOS)
+        model.launchShown()
+        #endif
     }
 
     @ViewBuilder var content: some View {
@@ -136,8 +151,8 @@ struct RootView: View {
         NavigationSplitView {
             List(selection: $selection) {
                 HStack(spacing: 8) {
-                    SproutLogo().frame(width: 22, height: 22)
-                    Text("Sprout").font(.title3.weight(.bold))
+                    AutarkicLogo().frame(width: 22, height: 22)
+                    AutarkicWordmark(height: 13)
                 }
                 .padding(.bottom, 6)
                 .selectionDisabled()
@@ -157,29 +172,35 @@ struct RootView: View {
         }
         #else
         if !model.isPaired {
-            WelcomeView()
+            ZStack {
+                Theme.bg.ignoresSafeArea()
+                if !splash { WelcomeView() }
+                if splash { SplashView { endSplash() }.transition(.asymmetric(insertion: .identity, removal: .opacity)).zIndex(1) }
+            }
+            .task { try? await Task.sleep(for: .seconds(4)); endSplash() }
         } else {
             ZStack {
-            TabView {
-                Tab("Overview", systemImage: "square.grid.2x2") { NavigationStack { OverviewView() }.id(model.freshStart) }
-                Tab("Transactions", systemImage: "list.bullet.rectangle") { NavigationStack { TransactionsTab() }.id(model.freshStart) }
-                Tab("Insights", systemImage: "chart.bar.xaxis") { NavigationStack { InsightsTab() }.id(model.freshStart) }
-                Tab("Budget", systemImage: "chart.pie") { NavigationStack { BudgetView() }.id(model.freshStart) }
-                Tab("Cash", systemImage: "banknote") { NavigationStack { CashView() }.id(model.freshStart) }
+            Theme.bg.ignoresSafeArea()
+            if built { TabView {
+                Tab("Overview", systemImage: "square.grid.2x2") { NavigationStack { OverviewView() }.background(TabTopSpace()).calmScreen("overview").id("\(model.freshStart) \(palette)") }
+                Tab("Transactions", systemImage: "list.bullet.rectangle") { NavigationStack { TransactionsTab() }.calmScreen("transactions").id("\(model.freshStart) \(palette)") }
+                Tab("Budget", systemImage: "chart.pie") { NavigationStack { BudgetTab() }.calmScreen("budget").id("\(model.freshStart) \(palette)") }
+                Tab("Cash", systemImage: "banknote") { NavigationStack { CashView() }.calmScreen("cash").id("\(model.freshStart) \(palette)") }
+                // Not restarted when you come back: you may have left to copy a password or a file.
+                Tab("Settings", systemImage: "gearshape") { NavigationStack { PhoneSettingsView() }.calmScreen("settings") }
             }
             .environment(\.revealed, !splash && !(router.locked && Prefs.on(Prefs.faceID)))
-            .tabBarMinimizeBehavior(.onScrollDown)   // Liquid Glass tab bar shrinks while you scroll, returns when you scroll up
-            .scaleEffect(splash ? 0.96 : 1)
-            .opacity(splash ? 0 : 1)
+            .tabBarMinimizeBehavior(.never)          // the bar stays put while you scroll
+            }
             if splash {
                 SplashView { endSplash() }
-                    .transition(.asymmetric(insertion: .identity,
-                                            removal: .opacity.combined(with: .scale(scale: 1.12)).combined(with: .offset(y: -40))))
+                    .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                    .zIndex(1)
+                    .task { try? await Task.sleep(for: .seconds(0.08)); built = true }
             }
             }
             // The lock sits in its own window, so it also covers open sheets and the recap.
             .onChange(of: shield, initial: true) { _, s in Shield.shared.show(s) }
-            .overlay { Confetti(trigger: router.celebrations) }
             .animation(Motion.spring, value: router.locked)
             // Nothing opens over the launch screen: by the time it ends, the lock is up.
             .sheet(isPresented: Binding(get: { router.quickCash && !splash }, set: { router.quickCash = $0 })) { QuickCashSheet() }
@@ -221,6 +242,7 @@ struct Toast: View {
                 #else
                 .background(.regularMaterial, in: Capsule())
                 #endif
+                .padding(.horizontal, 16)
                 .padding(.bottom, 90)
                 .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.85)))
                 .task(id: m) {
@@ -231,15 +253,15 @@ struct Toast: View {
     }
 }
 
-/// A Monday-morning nudge to look at last week's report and this week's challenges.
+/// A Monday-morning nudge to look at last week's report.
 enum WeeklyReminder {
     static func schedule() {
         let center = UNUserNotificationCenter.current()
         center.requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             guard granted else { return }
             let content = UNMutableNotificationContent()
-            content.title = "Your week in Sprout"
-            content.body = "See how last week went and your three challenges for this week."
+            content.title = "Your week in Autarkic"
+            content.body = "See how last week went and where your money is going this week."
             var when = DateComponents()
             when.weekday = 2  // Monday
             when.hour = 9
@@ -253,7 +275,7 @@ enum WeeklyReminder {
 /// Asks iOS for a little background time about every 6 hours to pull new bank transactions.
 /// iOS decides when (it favours times you usually open the app and when the phone is charging).
 enum BackgroundSync {
-    static let id = "local.sprout.public.refresh"
+    static let id = (Bundle.main.bundleIdentifier ?? "local.sprout.public") + ".refresh"
     static func schedule() {
         let req = BGAppRefreshTaskRequest(identifier: id)
         req.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
@@ -261,85 +283,6 @@ enum BackgroundSync {
     }
 }
 #endif
-
-/// Launch: a soft glow blooms, the stem draws itself upward, the small leaf then the big leaf unfurl with a
-/// gentle spring, "Sprout" writes in letter by letter, then everything lifts away as the app settles in.
-struct SplashView: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var glow = false
-    @State private var stem: CGFloat = 0
-    @State private var smallLeaf = false
-    @State private var bigLeaf = false
-    @State private var letters = 0
-    @State private var tagline = false
-    private let word = Array("Sprout")
-    var onFinished: () -> Void = {}
-
-    var body: some View {
-        ZStack {
-            Theme.bg.ignoresSafeArea()
-            // Soft green light behind the logo.
-            RadialGradient(colors: [Theme.brand.opacity(0.28), Theme.brandLight.opacity(0.10), .clear],
-                           center: .center, startRadius: 4, endRadius: 190)
-                .frame(width: 380, height: 380)
-                .scaleEffect(glow ? 1 : 0.4)
-                .opacity(glow ? 1 : 0)
-                .blur(radius: 8)
-                .offset(y: -34)
-
-            VStack(spacing: 18) {
-                ZStack {
-                    LeafShape.stem.trim(from: 0, to: stem)
-                        .stroke(Theme.brandDark, style: StrokeStyle(lineWidth: 4.5, lineCap: .round))
-                    LeafShape.small.fill(Theme.brandLight)
-                        .scaleEffect(smallLeaf ? 1 : 0.01, anchor: UnitPoint(x: 32 / 64, y: 37 / 64))
-                        .rotationEffect(.degrees(smallLeaf ? 0 : 35), anchor: UnitPoint(x: 32 / 64, y: 37 / 64))
-                        .opacity(smallLeaf ? 1 : 0)
-                    LeafShape.big.fill(LinearGradient(colors: [Theme.brandLight, Theme.brand], startPoint: .topTrailing, endPoint: .bottomLeading))
-                        .scaleEffect(bigLeaf ? 1 : 0.01, anchor: UnitPoint(x: 32 / 64, y: 31 / 64))
-                        .rotationEffect(.degrees(bigLeaf ? 0 : -40), anchor: UnitPoint(x: 32 / 64, y: 31 / 64))
-                        .opacity(bigLeaf ? 1 : 0)
-                }
-                .frame(width: 110, height: 110)
-                .shadow(color: Theme.brand.opacity(bigLeaf ? 0.25 : 0), radius: 18, y: 8)
-
-                HStack(spacing: 0) {
-                    ForEach(Array(word.enumerated()), id: \.offset) { i, ch in
-                        Text(String(ch))
-                            .font(.system(size: 34, weight: .bold, design: .rounded))
-                            .opacity(i < letters ? 1 : 0)
-                            .offset(y: i < letters ? 0 : 12)
-                            .blur(radius: i < letters ? 0 : 6)
-                    }
-                }
-                Text("Watch your money grow")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .opacity(tagline ? 1 : 0)
-                    .offset(y: tagline ? 0 : 6)
-            }
-            .offset(y: -20)
-        }
-        // Maker credit, like Anthropic under Claude: sits at the bottom while Sprout grows in the middle.
-        .overlay(alignment: .bottom) { ParallaxCredit().padding(.bottom, 28) }
-        .onAppear(perform: play)
-    }
-
-    private func play() {
-        if reduceMotion {
-            withAnimation(.easeOut(duration: 0.3)) { glow = true; stem = 1; smallLeaf = true; bigLeaf = true; letters = word.count; tagline = true } completion: { onFinished() }
-            return
-        }
-        withAnimation(.easeOut(duration: 0.9)) { glow = true }
-        withAnimation(.easeOut(duration: 0.45).delay(0.1)) { stem = 1 }
-        withAnimation(.spring(response: 0.55, dampingFraction: 0.62).delay(0.38)) { smallLeaf = true }
-        withAnimation(.spring(response: 0.6, dampingFraction: 0.6).delay(0.52)) { bigLeaf = true }
-        for i in 1...word.count {
-            withAnimation(.spring(response: 0.4, dampingFraction: 0.8).delay(0.62 + Double(i) * 0.06)) { letters = i }
-        }
-        // Ends when the last piece has really been drawn, so a slow launch never cuts it short.
-        withAnimation(.easeOut(duration: 0.4).delay(1.05)) { tagline = true } completion: { onFinished() }
-    }
-}
 
 /// The Parallax mark: three rounded layers that start stacked and slide apart at different speeds,
 /// the way near and far things move in a parallax scroll.
@@ -367,51 +310,27 @@ struct ParallaxMark: View {
 
 /// The Parallax mark and wordmark, shown along the bottom of the launch screen.
 struct ParallaxCredit: View {
+    var moves = true            // false: simply there
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shown = false
     @State private var spread: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 9) {
-            ParallaxMark(spread: spread).frame(width: 24, height: 24)
+            ParallaxMark(spread: moves ? spread : 1).frame(width: 24, height: 24)
             Text("Parallax")
                 .font(.system(size: 19, weight: .semibold))
                 .tracking(1.4)
         }
-        .opacity(shown ? 1 : 0)
-        .offset(y: shown ? 0 : 8)
+        .opacity(shown || !moves ? 1 : 0)
+        .offset(y: shown || !moves ? 0 : 8)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Parallax")
         .onAppear {
-            if reduceMotion { shown = true; spread = 1; return }
+            if reduceMotion || !moves { shown = true; spread = 1; return }
             withAnimation(.easeOut(duration: 0.5).delay(0.2)) { shown = true }
             withAnimation(.spring(response: 0.7, dampingFraction: 0.7).delay(0.35)) { spread = 1 }
         }
-    }
-}
-
-/// The Sprout logo's three parts in its 64×64 design grid, so each can animate on its own.
-struct LeafShape: Shape {
-    enum Part { case stem, small, big }
-    let part: Part
-    static let stem = LeafShape(part: .stem), small = LeafShape(part: .small), big = LeafShape(part: .big)
-
-    func path(in rect: CGRect) -> Path {
-        let s = min(rect.width, rect.height) / 64
-        let ox = rect.midX - 32 * s, oy = rect.midY - 32 * s
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: ox + x * s, y: oy + y * s) }
-        var path = Path()
-        switch part {
-        case .stem:
-            path.move(to: p(32, 56)); path.addLine(to: p(32, 31))
-        case .small:
-            path.move(to: p(32, 37)); path.addCurve(to: p(13, 20), control1: p(22, 37), control2: p(14, 31))
-            path.addCurve(to: p(32, 37), control1: p(24, 20), control2: p(31, 26)); path.closeSubpath()
-        case .big:
-            path.move(to: p(32, 31)); path.addCurve(to: p(54, 8), control1: p(32, 18), control2: p(40, 9))
-            path.addCurve(to: p(32, 31), control1: p(55, 22), control2: p(46, 31)); path.closeSubpath()
-        }
-        return path
     }
 }
 

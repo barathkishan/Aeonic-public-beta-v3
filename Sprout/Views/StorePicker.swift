@@ -7,11 +7,11 @@ struct StoreName: Codable, Identifiable, Hashable {
     let yours: Bool
 }
 
-/// Choose a store: the ones you use are on top, then every store Sprout knows. Or type any other name.
+/// Choose a store: the ones you use are on top, then every store Autarkic knows. Or type any other name.
 struct StorePicker: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    /// The store's name, and its usual category when Sprout knows it.
+    /// The store's name, and its usual category when Autarkic knows it.
     let onPick: (String, String?) -> Void
     @State private var stores: [StoreName] = []
     @State private var search = ""
@@ -20,7 +20,7 @@ struct StorePicker: View {
     private var shown: [StoreName] { typed.isEmpty ? stores : stores.filter { $0.name.localizedCaseInsensitiveContains(typed) } }
 
     var body: some View {
-        List {
+        AppList {
             if !typed.isEmpty && !stores.contains(where: { $0.name.lowercased() == typed.lowercased() }) {
                 Button { pick(typed, nil) } label: { Label("Use “\(typed)”", systemImage: "plus.circle.fill") }
             }

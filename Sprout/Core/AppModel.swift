@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import Security
 import SwiftUI
 #if os(iOS)
@@ -46,7 +47,14 @@ enum Keychain {
 final class AppModel: ObservableObject {
     // Connection
     @Published var serverAddress: String { didSet { UserDefaults.standard.set(serverAddress, forKey: "serverAddress") } }
+    #if os(macOS)
     @Published private(set) var isPaired: Bool
+    #else
+    @Published private(set) var isPaired: Bool {
+        // You've only just set the app up, so don't ask for Face ID straight away. It locks from the next time you leave.
+        didSet { if isPaired && !oldValue { AppRouter.shared.locked = false } }
+    }
+    #endif
 
     // Data
     @Published var state: AppState?
@@ -56,6 +64,9 @@ final class AppModel: ObservableObject {
     @Published var lastUpdated: Date?
     @Published var isOffline = false
     @Published var isLoading = false
+    @Published var isSyncing = false        // really talking to your bank right now
+    @Published var online = true            // whether this device has an internet connection
+    private let network = NWPathMonitor()
     @Published var message: String?
 
     let api: SproutAPI
@@ -71,7 +82,7 @@ final class AppModel: ObservableObject {
         engine = nil
         loadCache()
         #else
-        // Phone only: no Mac, no server. "Paired" here means Sprout has been set up on this phone.
+        // Phone only: no Mac, no server. "Paired" here means Autarkic has been set up on this phone.
         // One shared engine, so Siri / Action Button cash logging writes to the same data the app shows.
         let eng = SharedEngine.engine
         let store = eng.store
@@ -79,12 +90,22 @@ final class AppModel: ObservableObject {
         api.local = eng
         engine = eng
         serverAddress = ""
-        // First launch shows Welcome, where you add your own Enable Banking details or start fresh.
+        // Nothing is built in: until you link a bank, import a file or start empty, the Welcome screen shows.
         isPaired = store.exists
         // Cash logged from Siri or the Action Button while the app is open: redraw.
         NotificationCenter.default.addObserver(forName: .sproutDataChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in await self?.refresh() }
         }
+        // Know straight away when the internet goes, and catch up with the bank when it's back.
+        network.pathUpdateHandler = { [weak self] path in
+            let up = path.status == .satisfied
+            Task { @MainActor in
+                guard let self, self.online != up else { return }
+                self.online = up
+                if up && UIApplication.shared.applicationState == .active { await self.openedSync() }
+            }
+        }
+        network.start(queue: DispatchQueue(label: "sprout.network"))
         #endif
     }
 
@@ -132,26 +153,10 @@ final class AppModel: ObservableObject {
     #if os(iOS)
     func startFresh() async {
         guard let engine else { return }
+        // Bank access already saved during setup: keep it rather than wiping it.
+        if engine.store.exists { isPaired = true; await refresh(); return }
         do { try await engine.replaceAll(LocalData()); isPaired = true; await refresh() }
-        catch { message = "Couldn't create Sprout's data on this iPhone." }
-    }
-
-    /// Bring in the transfer file made on the Mac (your history, rules, goals and bank connection).
-    func importTransfer(from url: URL) async -> Bool {
-        guard let engine else { return false }
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        do {
-            let r = try await engine.importTransfer(try Data(contentsOf: url))
-            isPaired = true
-            let n = r["transactions"] as? Int ?? 0
-            message = "Moved \(n) transactions\((r["bank"] as? Bool) == true ? " and your bank connection" : "") to this iPhone"
-            await refresh()
-            return true
-        } catch {
-            message = error.localizedDescription
-            return false
-        }
+        catch { message = "Couldn't create Autarkic's data on this iPhone." }
     }
 
     func importCSV(from url: URL) async {
@@ -168,7 +173,7 @@ final class AppModel: ObservableObject {
     /// A copy of everything, written to a temporary file for the share sheet. Nothing is uploaded.
     func backupFile() async -> URL? {
         guard let engine, let d = try? await engine.exportBackup() else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Sprout backup \(Self.dayString(Date())).json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Autarkic backup \(Self.dayString(Date())).json")
         do { try d.write(to: url, options: [.atomic, .completeFileProtection]); return url } catch { return nil }
     }
 
@@ -191,7 +196,6 @@ final class AppModel: ObservableObject {
             let pem = String(decoding: try Data(contentsOf: keyFile), as: UTF8.self)
             _ = try await engine.setBankAccess(appId: appId, pem: pem)
             message = "Bank access is set up on this iPhone"
-            isPaired = true
             await refresh()
             return true
         } catch {
@@ -200,25 +204,42 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// The first bank is linked from the Welcome screen: the app is set up now.
+    func finishSetup() async { isPaired = true; await refresh() }
+
     func eraseEverything() async {
         guard let engine else { return }
         try? FileManager.default.removeItem(at: engine.store.url)
         Keychain.set(nil, for: EB.keyItem)
+        AIProvider.forgetAll()
         try? await engine.replaceAll(LocalData())
         try? FileManager.default.removeItem(at: engine.store.url)
         state = nil; plan = nil; currentReport = nil
         isPaired = false
+        WidgetBridge.clear()
     }
 
-    /// First thing on launch: set up from the built-in data if needed, show your numbers, then sync.
+    /// First thing on launch: upgrade saved data if needed, show your numbers, then sync.
     func launch() async {
         guard let engine else { await refresh(); return }
-        do {
-            _ = try await engine.applyBundledSetupIfNeeded()
-        } catch { message = "Couldn't update your data: \(error.localizedDescription)" }
+        await engine.upgradeData()
         await refresh()
-        await openedSync()
-        checkRecap()
+        loaded = true
+        startWork()
+    }
+
+    private var loaded = false, shown = false, working = false
+    /// The launch screen is gone. Only now talk to your bank, so nothing competes with the opening.
+    func launchShown() { shown = true; startWork() }
+    private func startWork() {
+        guard loaded, shown, !working else { return }
+        working = true
+        Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            AppIcon.match()             // in case it didn't take last time
+            await openedSync()
+            checkRecap()
+        }
     }
 
     /// After a sync: notify about new purchases and budgets passing 80% / 100% (as set in Settings).
@@ -230,7 +251,7 @@ final class AppModel: ObservableObject {
         for a in alerts { Notifications.post(id: a.id, title: a.title, body: a.body) }
     }
 
-    /// On the 1st (or the first time you open Sprout in a new month), show last month's recap once.
+    /// On the 1st (or the first time you open Autarkic in a new month), show last month's recap once.
     func checkRecap() {
         let last = Self.monthString(Calendar.current.date(byAdding: .month, value: -1, to: Date())!)
         guard UserDefaults.standard.string(forKey: Prefs.recapShown) != last, state?.hasData == true else { return }
@@ -243,7 +264,7 @@ final class AppModel: ObservableObject {
     /// Bumped when you come back after a while: every tab starts over on today's numbers.
     @Published var freshStart = 0
     private var awaySince: Date?
-    func wentAway() { awaySince = Date() }
+    func wentAway() { awaySince = Date(); CalmAnimations.leftApp() }
     func cameBack() {
         defer { awaySince = nil }
         let current = AppModel.monthString(Date())
@@ -253,8 +274,10 @@ final class AppModel: ObservableObject {
     }
 
     func openedSync() async {
-        guard let engine, isPaired else { return }
+        guard let engine, isPaired, online, working, await engine.syncIsDue(minAge: 30 * 60) else { return }
+        isSyncing = true
         let synced = (try? await shielded { await engine.syncIfDue(minAge: 30 * 60, userPresent: true) }) ?? false
+        isSyncing = false
         if synced { await postAlerts(); await refresh(); await CloudBackup.shared.backUp(engine: engine); await GoogleSync.shared.save(engine: engine) }
     }
 
@@ -277,8 +300,11 @@ final class AppModel: ObservableObject {
     #endif
 
     /// When your bank last synced (newest across accounts).
+    private static let stamp: DateFormatter = {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"; return f
+    }()
     var lastBankSync: Date? {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        let f = Self.stamp
         return (state?.ebAccounts ?? []).compactMap { $0.lastSync.flatMap { f.date(from: String($0.prefix(19))) } }.max()
     }
 
@@ -286,11 +312,14 @@ final class AppModel: ObservableObject {
     func pullToRefresh() async {
         #if os(iOS)
         if let accounts = state?.ebAccounts, !accounts.isEmpty, state?.ebConfigured == true {
-            isLoading = true   // the sync icon spins while Sprout talks to your bank
-            defer { isLoading = false }
+            guard online else { message = OfflineError.text; await refresh(); return }
+            isSyncing = true   // the sync icon spins while Autarkic talks to your bank
+            defer { isSyncing = false }
             do {
                 let r: SyncResult = try await shielded { try await self.api.send("POST", "api/sync") }
-                message = r.errors.first ?? (r.added > 0 ? "\(r.added) new transaction\(r.added == 1 ? "" : "s") from your bank" : "Up to date with your bank")
+                // Nothing new needs no message: the logo and the "synced" line already say it worked.
+                if let e = r.errors.first { message = e }
+                else if r.added > 0 { message = "\(r.added) new transaction\(r.added == 1 ? "" : "s") from your bank" }
             } catch { message = error.localizedDescription }
             await postAlerts()
         }
@@ -302,9 +331,16 @@ final class AppModel: ObservableObject {
 
     func refresh() async {
         guard isPaired else { return }
-        isLoading = true
-        defer { isLoading = false }
+        if state == nil { isLoading = true }        // every change here redraws the screens, so only when it shows
+        defer { if isLoading { isLoading = false } }
         do {
+            #if os(iOS)
+            // The phone keeps its own data: no weekly plan on screen and nothing to keep for offline.
+            let fresh: AppState = try await api.get("api/state", query: ["month": month])
+            state = fresh; lastUpdated = Date()
+            if isOffline { isOffline = false }
+            if let engine { Task { await WidgetBridge.update(engine) } }
+            #else
             let stateData = try await api.raw("GET", "api/state", query: ["month": month])
             let planData = try await api.raw("GET", "api/plan")
             state = try SproutAPI.decode(stateData)
@@ -313,6 +349,7 @@ final class AppModel: ObservableObject {
             lastUpdated = Date()
             isOffline = false
             if month == Self.monthString(Date()) { saveCache(state: stateData, plan: planData) }
+            #endif
         } catch {
             isOffline = true
             if state == nil { loadCache() }
@@ -384,6 +421,11 @@ final class AppModel: ObservableObject {
     }
 
     func syncBank() async {
+        #if os(iOS)
+        guard online else { message = OfflineError.text; return }
+        #endif
+        isSyncing = true
+        defer { isSyncing = false }
         await perform {
             let r: SyncResult = try await api.send("POST", "api/sync")
             message = r.errors.first ?? "Synced: \(r.added) new transactions"

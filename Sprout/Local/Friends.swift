@@ -11,7 +11,7 @@ struct Borrow: Codable, Hashable {
     var createdAt: String
 }
 
-/// A card payment your iPhone told Sprout about the moment you paid. The bank only sends the store days later.
+/// A card payment your iPhone told Autarkic about the moment you paid. The bank only sends the store days later.
 struct CardNote: Codable, Hashable {
     var id: String
     var date: String
@@ -27,7 +27,7 @@ extension LocalEngine {
 
     func addCardNote(store: String, amount: Double) throws {
         let name = store.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, amount > 0, amount <= 20000 else { throw bad("Sprout needs the store and the amount.") }
+        guard !name.isEmpty, amount > 0, amount <= 20000 else { throw bad("Autarkic needs the store and the amount.") }
         let old = Day.add(Day.today, days: -21)
         data.cardNotes = (data.cardNotes ?? []).filter { $0.date >= old }
         data.cardNotes!.append(CardNote(id: "note:" + UUID().uuidString.lowercased(), date: Day.today, amount: r2(amount), store: name, createdAt: Day.nowStamp()))
@@ -72,7 +72,7 @@ extension LocalEngine {
         try commit()
     }
 
-    /// Stores to choose from: yours first (most visited on top), then every store Sprout knows.
+    /// Stores to choose from: yours first (most visited on top), then every store Autarkic knows.
     func storeNames() -> [J] {
         var count: [String: (Int, String)] = [:]
         for t in allTx() where ["needs", "wants"].contains(Categorize.group[t.category] ?? "") && !["Card payment", "Cash", "Unknown"].contains(t.merchant) {

@@ -45,7 +45,7 @@ struct GoogleAccountSection: View {
             }
         } header: { Text("Google account") } footer: {
             Text(sync.error ?? (sync.signedIn
-                ? "Sprout saves an encrypted copy every time you leave the app. Sign in on another iPhone with the same Google account and sync password to get it back."
+                ? "Autarkic saves an encrypted copy every time you leave the app. Sign in on another iPhone with the same Google account and sync password to get it back."
                 : "Sign in to keep an encrypted copy of your data in your own Firebase project, and get it back on any iPhone."))
         }
         .sheet(isPresented: $askPassword) {
@@ -64,7 +64,7 @@ struct GoogleAccountSection: View {
         }
         .confirmationDialog("Sign out of Google?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) { sync.signOut() }
-        } message: { Text("Your data stays on this iPhone and in your Google account. Sprout stops saving new changes there.") }
+        } message: { Text("Your data stays on this iPhone and in your Google account. Autarkic stops saving new changes there.") }
     }
 }
 
@@ -80,7 +80,7 @@ struct SyncPasswordSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            AppForm {
                 Section {
                     SecureField(existing ? "Your sync password" : "New sync password", text: $password).textContentType(existing ? .password : .newPassword)
                     if !existing { SecureField("Type it again", text: $again).textContentType(.newPassword) }
@@ -126,16 +126,16 @@ struct FirebaseGuide: View {
     """
     @EnvironmentObject var model: AppModel
     private let steps: [(String, String)] = [
-        ("Create a project", "On a computer, open console.firebase.google.com, sign in with your Google account and create a project called Sprout. You can turn Google Analytics off."),
+        ("Create a project", "On a computer, open console.firebase.google.com, sign in with your Google account and create a project called Autarkic. You can turn Google Analytics off."),
         ("Turn on Google sign-in", "Build → Authentication → Get started → Sign-in method → Google → Enable, choose your email as the support email, then Save."),
         ("Create the database", "Build → Firestore Database → Create database. Pick a location in Europe, such as Frankfurt, and start in production mode."),
         ("Lock it to you", "In Firestore, open Rules, replace everything with the rules below, and tap Publish. Only you, signed in, can then read or write your data."),
-        ("Add Sprout", "Project settings → Your apps → Add app → iOS. Bundle ID: local.sprout.public. Download GoogleService-Info.plist and skip the other steps."),
-        ("Put the file in Sprout", "Copy GoogleService-Info.plist into the Sprout/Setup folder on your Mac (next to sprout-setup.json), then press ▶ in Xcode."),
+        ("Add Autarkic", "Project settings → Your apps → Add app → iOS. Bundle ID: \(Bundle.main.bundleIdentifier ?? ""). Download GoogleService-Info.plist and skip the other steps."),
+        ("Put the file in Autarkic", "Drag GoogleService-Info.plist into the Sprout folder in Xcode, then press ▶ in Xcode."),
     ]
 
     var body: some View {
-        List {
+        AppList {
             Section {
                 ForEach(Array(steps.enumerated()), id: \.offset) { i, s in
                     HStack(alignment: .top, spacing: 14) {

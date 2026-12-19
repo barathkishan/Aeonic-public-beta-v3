@@ -1,7 +1,7 @@
 import Foundation
 
 /// A rough German income tax estimate for one year (2026 rules, single, no children). Beta: it leaves out a lot,
-/// and Sprout never takes it off your income figures.
+/// and Autarkic never takes it off your income figures.
 struct TaxEstimate {
     enum Job: String, CaseIterable { case minijob, student, employee }
 

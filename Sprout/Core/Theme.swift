@@ -20,27 +20,30 @@ extension Color {
     }
 }
 
-/// Mostly dark, with colour where it means something: a leaf green accent, a hue per category and per tile.
+/// Mostly dark, with colour where it means something: your scheme's colour as accent, a hue per category and per tile.
 enum Theme {
-    // Brand greens (logo).
-    static let brand = Color(hex: 0x22C55E)
-    static let brandLight = Color(hex: 0x4ADE80)
-    static let brandDark = Color(hex: 0x15803D)
+    // The scheme you chose in Settings (see Palette).
+    static var accent: Color { Palette.current.accent }
+    static var brandLight: Color { Palette.current.bright }
+    static var brandDark: Color { Palette.current.dark }
+    static var logoLight: Color { Palette.current.logoLight }
+    static var logoGrey: Color { Palette.current.logoDeep }
+    /// Text and symbols on top of the accent colour.
+    static var onAccent: Color { Palette.current.onAccent }
     // Status.
     static let warn = Color.dynamic(light: Color(hex: 0xD97706), dark: Color(hex: 0xFBBF24))
     static let bad = Color.dynamic(light: Color(hex: 0xDC2626), dark: Color(hex: 0xF87171))
     static let other = Color.gray.opacity(0.55)
 
-    // Surfaces: pure black with plain dark-grey cards (light mode: system grey with white cards), like Apple's apps.
-    static let bg = Color.dynamic(light: Color(hex: 0xF2F2F7), dark: .black)
-    static let card = Color.dynamic(light: .white, dark: Color(hex: 0x1C1C1E))
-    static let cardRaised = Color.dynamic(light: Color(hex: 0xF2F2F7), dark: Color(hex: 0x2C2C2E))
+    // Surfaces: black with neutral dark cards (light mode: light grey with white cards).
+    static let bg = Color.dynamic(light: Color(hex: 0xF3F3F5), dark: .black)
+    static var card: Color { Palette.current.card }
+    static var cardRaised: Color { Palette.current.raised }
     static let border = Color.clear
     static let radius: CGFloat = 24         // every card
 
 
     // Accent and hues, a little brighter in dark mode so they glow on black.
-    static let accent = Color.dynamic(light: Color(hex: 0x1A9E3F), dark: Color(hex: 0x30D158))
     static let blue = Color.dynamic(light: Color(hex: 0x2563EB), dark: Color(hex: 0x60A5FA))
     static let orange = Color.dynamic(light: Color(hex: 0xEA580C), dark: Color(hex: 0xFB923C))
     static let violet = Color.dynamic(light: Color(hex: 0x7C3AED), dark: Color(hex: 0xA78BFA))
@@ -77,7 +80,7 @@ enum Theme {
         case "fun": return (.dynamic(light: Color(hex: 0xEBB800), dark: Color(hex: 0xFFDE3B)), "music.note")
         case "shopping": return (.dynamic(light: Color(hex: 0xD81E80), dark: Color(hex: 0xF0379B)), "bag.fill")
         case "subs": return (.dynamic(light: Color(hex: 0x9A3FEB), dark: Color(hex: 0xA34DFF)), "repeat")
-        case "savings": return (accent, "leaf.fill")
+        case "savings": return (accent, "tray.and.arrow.down.fill")
         case "pending": return (.dynamic(light: Color(hex: 0xABABB2), dark: Color(hex: 0xC9C9CE)), "clock.fill")
         case "cashout": return (.gray, "banknote.fill")
         case "friends": return (accent, "person.2.fill")
@@ -119,6 +122,16 @@ extension View {
     }
 }
 
+/// A form in the app's own colours: ink behind, cards in front, in full screens and sheets alike.
+struct AppForm<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { Form { Group { content }.listRowBackground(Theme.card) }.screenBackground() }
+}
+struct AppList<Content: View>: View {
+    @ViewBuilder var content: Content
+    var body: some View { List { Group { content }.listRowBackground(Theme.card) }.screenBackground() }
+}
+
 enum Money {
     private static let formatter: NumberFormatter = {
         let f = NumberFormatter()
@@ -149,28 +162,6 @@ enum Dates {
     static func short(_ s: String) -> String { date(s).map { short.string(from: $0) } ?? s }
     static func long(_ s: String) -> String { date(s).map { long.string(from: $0) } ?? s }
     static func month(_ ym: String) -> String { iso.date(from: ym + "-01").map { monthF.string(from: $0) } ?? ym }
-}
-
-/// The Sprout logo: a stem with a small leaf to the left and a large leaf to the right.
-struct SproutLogo: View {
-    var body: some View {
-        Canvas { ctx, size in
-            let s = min(size.width, size.height) / 64
-            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-            var stem = Path(); stem.move(to: p(32, 56)); stem.addLine(to: p(32, 31))
-            ctx.stroke(stem, with: .color(Theme.brandDark), style: StrokeStyle(lineWidth: 4.5 * s, lineCap: .round))
-            var small = Path()
-            small.move(to: p(32, 37)); small.addCurve(to: p(13, 20), control1: p(22, 37), control2: p(14, 31))
-            small.addCurve(to: p(32, 37), control1: p(24, 20), control2: p(31, 26)); small.closeSubpath()
-            ctx.fill(small, with: .color(Theme.brandLight))
-            var big = Path()
-            big.move(to: p(32, 31)); big.addCurve(to: p(54, 8), control1: p(32, 18), control2: p(40, 9))
-            big.addCurve(to: p(32, 31), control1: p(55, 22), control2: p(46, 31)); big.closeSubpath()
-            ctx.fill(big, with: .color(Theme.brand))
-        }
-        .aspectRatio(1, contentMode: .fit)
-        .accessibilityLabel("Sprout")
-    }
 }
 
 /// Any tappable row or card: a gentle press-down so taps feel physical.
@@ -236,7 +227,7 @@ struct Meter: View {
             MeterFill(fraction: shown).fill(tint.gradient)
         }
         .frame(height: height)
-        .onReveal { revealedOnce = true; withAnimation(Motion.fill.delay(0.1)) { shown = fraction } } reset: { shown = 0; revealedOnce = false }
+        .onReveal { revealedOnce = true; withReveal(Motion.fill.delay(0.1)) { shown = fraction } } reset: { shown = 0; revealedOnce = false }
         .onChange(of: fraction) { _, v in if revealedOnce { withAnimation(Motion.fill) { shown = v } } }
     }
 }
@@ -260,34 +251,112 @@ struct AmountRow: View {
 }
 #endif
 
+#if os(iOS)
+/// A little air between the status bar and the title on every tab. SwiftUI's own padding only moves what's under the
+/// title, so this lowers the top edge for the tab bar controller, and every tab's title follows.
+struct TabTopSpace: UIViewControllerRepresentable {
+    static let height: CGFloat = 14
+    func makeUIViewController(context: Context) -> Finder { Finder() }
+    func updateUIViewController(_ c: Finder, context: Context) {}
+    final class Finder: UIViewController {
+        override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); apply() }
+        override func didMove(toParent parent: UIViewController?) { super.didMove(toParent: parent); apply() }
+        private func apply() {
+            guard let tabs = tabBarController, tabs.additionalSafeAreaInsets.top != TabTopSpace.height else { return }
+            tabs.additionalSafeAreaInsets.top = TabTopSpace.height
+        }
+    }
+}
+#endif
+
 /// One set of motion curves for the whole app, so everything moves the same way.
 enum Motion {
-    static let spring = Animation.spring(response: 0.45, dampingFraction: 0.86)
+    static let spring = Animation.spring(response: 0.32, dampingFraction: 0.9)
     /// Bars and amounts. Eases out but ends on time, so a sum never lingers a few cents off.
-    static let fill = Animation.timingCurve(0.22, 0.75, 0.25, 1, duration: 0.8)
+    static let fill = Animation.timingCurve(0.22, 0.75, 0.25, 1, duration: 0.5)
     static let quick = Animation.snappy(duration: 0.25)
 }
 
+/// "Play animations once" (Settings): numbers count up and cards rise in the first time you see a screen after
+/// opening Autarkic. After that everything is simply there.
+enum CalmAnimations {
+    static let key = "animateOnce"
+    static var on: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    nonisolated(unsafe) private static var visited: Set<String> = []
+    nonisolated(unsafe) private static var done: Set<String> = []
+    nonisolated(unsafe) static var instant = false      // set while a screen you've already seen is being shown
+
+    static func opened(_ screen: String) { visited.insert(screen) }
+    static func left(_ screen: String) { done.insert(screen) }
+    static func leftApp() { done.formUnion(visited) }
+    static func skips(_ screen: String) -> Bool { on && done.contains(screen) }
+}
+
+/// An entrance animation, or no animation at all on a screen you've already seen.
+func withReveal(_ animation: Animation, _ change: () -> Void) {
+    if CalmAnimations.instant { change() } else { withAnimation(animation, change) }
+}
+
+extension View {
+    /// The title of a tab, level with its buttons at the very top, so there's no empty strip above it.
+    @ViewBuilder func tabTitle(_ title: String) -> some View {
+        #if os(iOS)
+        navigationTitle(title).toolbarTitleDisplayMode(.inlineLarge)
+        #else
+        navigationTitle(title)
+        #endif
+    }
+
+    /// Names a screen, so its entrance animations can play just once.
+    func calmScreen(_ name: String) -> some View {
+        environment(\.screenName, name)
+            .onAppear { CalmAnimations.opened(name) }
+            .onDisappear { CalmAnimations.left(name) }
+    }
+}
+
 extension EnvironmentValues {
+    @Entry var screenName = ""
     /// False while the launch screen or the Face ID lock covers the app, so entrance animations wait for you.
     @Entry var revealed = true
 }
 
 /// Plays an animation when a view can really be seen: when its screen opens, and when the launch screen or
-/// lock goes away. Resets when it's hidden, so it plays again every time you come back.
+/// lock goes away. Resets when it's hidden, so it plays again every time you come back, unless you chose to see
+/// animations only once.
 struct RevealEffect: ViewModifier {
     @Environment(\.revealed) private var revealed
+    @Environment(\.screenName) private var screen
     @State private var onScreen = false
+    @State private var played = false
     var play: () -> Void
     var reset: () -> Void
     func body(content: Content) -> some View {
         content
-            .onAppear { onScreen = true; if revealed { play() } }
-            .onDisappear { onScreen = false; reset() }
+            .onAppear { onScreen = true; if revealed { start() } }
+            .onDisappear { onScreen = false; clear() }
             .onChange(of: revealed) { _, now in
                 guard onScreen else { return }
-                if now { play() } else { reset() }
+                if now { start() } else { clear() }
             }
+    }
+
+    private func start() {
+        if played && CalmAnimations.on { return }       // still showing from last time
+        played = true
+        guard CalmAnimations.skips(screen) else { play(); return }
+        var t = SwiftUI.Transaction(); t.disablesAnimations = true
+        withTransaction(t) {
+            CalmAnimations.instant = true
+            play()
+            CalmAnimations.instant = false
+        }
+    }
+
+    private func clear() {
+        if played && CalmAnimations.on { return }
+        played = false
+        reset()
     }
 }
 
@@ -311,7 +380,7 @@ struct RollingMoney: View {
         // The finished amount holds the space, so counting never makes the page re-measure itself.
         Text(Money.format(value, whole: whole)).monospacedDigit().hidden()
             .overlay(alignment: .leading) { CountingText(value: shown ?? 0, whole: whole) }
-            .onReveal { withAnimation(Motion.fill.delay(0.1)) { shown = value } } reset: { shown = nil }
+            .onReveal { withReveal(Motion.fill.delay(0.1)) { shown = value } } reset: { shown = nil }
             .onChange(of: value) { _, v in if shown != nil { withAnimation(Motion.fill) { shown = v } } }
             .accessibilityLabel(Money.format(value, whole: whole))
     }
@@ -345,21 +414,51 @@ struct AppearEffect: ViewModifier {
             .opacity(shown ? 1 : 0)
             .offset(y: shown || reduceMotion ? 0 : 26)
             .scaleEffect(shown || reduceMotion ? 1 : 0.96, anchor: .top)
-            .onReveal { withAnimation(Motion.spring.delay(Double(min(index, 8)) * 0.055)) { shown = true } } reset: { shown = false }
+            .onReveal { withReveal(Motion.spring.delay(Double(min(index, 8)) * 0.03)) { shown = true } } reset: { shown = false }
     }
 }
 
+#if os(iOS)
+/// A Done button that sits just above the keyboard while it's open, on any screen or sheet.
+struct KeyboardDoneButton: ViewModifier {
+    @State private var keyboard: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            // Takes its own strip above the keyboard, so it never covers the field you're typing in.
+            .safeAreaInset(edge: .bottom, alignment: .trailing, spacing: 0) {
+                if keyboard > 0 {
+                    Button {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    } label: {
+                        Text("Done").fontWeight(.semibold).foregroundStyle(Theme.onAccent).padding(.horizontal, 6)
+                    }
+                    .buttonStyle(.glassProminent)
+                    .tint(Theme.accent)
+                    .padding(.trailing, 14)
+                    .padding(.vertical, 8)       // the screen already makes room for the keyboard, so this sits right above it
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .bottomTrailing)))
+                    .accessibilityLabel("Close keyboard")
+                }
+            }
+            .animation(.easeOut(duration: 0.2), value: keyboard > 0)
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
+                guard let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+                let screen = (n.object as? UIScreen)?.bounds.height ?? end.maxY   // the keyboard always ends at the screen bottom
+                keyboard = end.minY >= screen ? 0 : screen - end.minY
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboard = 0 }
+    }
+}
+#endif
+
 extension View {
     /// A Done button above the keyboard that closes it, whichever field is typing.
+    /// (The system keyboard toolbar doesn't show on every screen, so this button floats above the keyboard itself.)
     @ViewBuilder func keyboardDone() -> some View {
         #if os(iOS)
-        self.toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }.fontWeight(.semibold)
-            }
-        }
-        .scrollDismissesKeyboard(.interactively)
+        self.modifier(KeyboardDoneButton())
+            .scrollDismissesKeyboard(.interactively)
         #else
         self
         #endif
@@ -368,19 +467,9 @@ extension View {
     func appear(_ index: Int = 0) -> some View { modifier(AppearEffect(index: index)) }
     func onReveal(_ play: @escaping () -> Void, reset: @escaping () -> Void = {}) -> some View { modifier(RevealEffect(play: play, reset: reset)) }
 
-    /// Cards ease in as they scroll onto the screen. A card is fully sharp once a little of it shows, so cards
-    /// taller than the screen never stay faded.
-    func scrollFade() -> some View {
-        visualEffect { content, g in
-            let f = g.frame(in: .scrollView(axis: .vertical))
-            let screen = g.bounds(of: .scrollView(axis: .vertical))?.height ?? .infinity
-            let visible = min(f.maxY, screen) - max(f.minY, 0)
-            let p = min(1, max(0, visible / max(1, min(f.height, 110))))
-            return content
-                .opacity(0.35 + 0.65 * p)
-                .scaleEffect(1 - min(0.05, 14 / max(f.height, 1)) * (1 - p))
-        }
-    }
+    /// Cards used to fade and shrink at the screen's edges. That redrew every card on every frame while scrolling, so
+    /// now they simply scroll.
+    func scrollFade() -> some View { self }
 
     /// iPhone: the zoom transition's source (the thing you tap) and destination. No-ops on the Mac.
     @ViewBuilder func zoomSource(_ id: some Hashable, in ns: Namespace.ID) -> some View {
@@ -411,7 +500,7 @@ struct BounceOnAppear: ViewModifier {
     func body(content: Content) -> some View {
         content
             .symbolEffect(.bounce.up.byLayer, options: .nonRepeating, value: tick)
-            .onReveal { Task { try? await Task.sleep(for: .seconds(delay)); tick += 1 } }
+            .onReveal { guard !CalmAnimations.instant else { return }; Task { try? await Task.sleep(for: .seconds(delay)); tick += 1 } }
     }
 }
 
@@ -467,7 +556,9 @@ struct DonutChart: View {
         }
         ZStack {
             Circle().stroke(Color.primary.opacity(0.06), lineWidth: thickness).padding(thickness / 2).opacity(1 - progress)
-            ForEach(spans, id: \.0.id) { it, s, e in
+            // By position, not by category: when the month changes, each slice stretches into the next one's place without gaps.
+            ForEach(Array(spans.enumerated()), id: \.offset) { _, span in
+                let (it, s, e) = span
                 DonutSlice(start: s * progress, end: e * progress, thickness: thickness)
                     .fill(it.color.gradient)
                     .opacity(highlighted == nil || highlighted == it.id ? 1 : 0.3)
@@ -475,7 +566,7 @@ struct DonutChart: View {
             }
         }
         .animation(Motion.spring, value: highlighted)
-        .onReveal { withAnimation(.spring(response: 0.9, dampingFraction: 0.88).delay(0.1)) { progress = 1 } } reset: { progress = 0 }
+        .onReveal { withReveal(.spring(response: 0.9, dampingFraction: 0.88).delay(0.1)) { progress = 1 } } reset: { progress = 0 }
         .overlay {
             if let onPick {
                 GeometryReader { g in

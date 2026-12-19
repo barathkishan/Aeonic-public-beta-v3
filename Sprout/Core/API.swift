@@ -5,12 +5,12 @@ struct APIError: LocalizedError {
     var errorDescription: String? { message }
 }
 
-/// Talks to the Sprout server. On the Mac that's http://127.0.0.1:5173 (no token needed);
+/// Talks to the Autarkic server. On the Mac that's http://127.0.0.1:5173 (no token needed);
 /// on iPhone it's the Mac's address on your network plus the device token from pairing.
 final class SproutAPI: @unchecked Sendable {
     var baseURL: URL
     var token: String?
-    /// On iPhone: Sprout's own engine on the phone answers instead of a server.
+    /// On iPhone: Autarkic's own engine on the phone answers instead of a server.
     var local: LocalEngine?
 
     init(baseURL: URL, token: String? = nil) {
@@ -57,15 +57,15 @@ final class SproutAPI: @unchecked Sendable {
         do {
             (data, resp) = try await session.data(for: req)
         } catch {
-            throw APIError(message: "Can't reach Sprout on your Mac. Check that it's running and you're on the same network.")
+            throw APIError(message: "Can't reach Autarkic on your Mac. Check that it's running and you're on the same network.")
         }
-        guard let http = resp as? HTTPURLResponse else { throw APIError(message: "Unexpected response from Sprout.") }
+        guard let http = resp as? HTTPURLResponse else { throw APIError(message: "Unexpected response from Autarkic.") }
         if !(200..<300).contains(http.statusCode) {
             if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let msg = obj["error"] as? String {
                 throw APIError(message: msg)
             }
-            if http.statusCode == 403 { throw APIError(message: "Sprout on your Mac didn't accept this device. Pair again in Settings.") }
-            throw APIError(message: "Sprout returned an error (\(http.statusCode)).")
+            if http.statusCode == 403 { throw APIError(message: "Autarkic on your Mac didn't accept this device. Pair again in Settings.") }
+            throw APIError(message: "Autarkic returned an error (\(http.statusCode)).")
         }
         return data
     }
@@ -80,6 +80,6 @@ final class SproutAPI: @unchecked Sendable {
 
     static func decode<T: Decodable>(_ data: Data) throws -> T {
         do { return try decoder.decode(T.self, from: data) }
-        catch { throw APIError(message: "Sprout sent data this app version doesn't understand. Update both apps.") }
+        catch { throw APIError(message: "Autarkic sent data this app version doesn't understand. Update both apps.") }
     }
 }

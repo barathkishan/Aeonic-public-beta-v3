@@ -1,7 +1,7 @@
 import Charts
 import SwiftUI
 
-// Transactions: month by month. Insights: where the money went. Budget: your own limits.
+// Transactions: month by month. Budget: your own limits, and where the money went.
 
 struct TransactionsTab: View {
     var body: some View {
@@ -9,34 +9,59 @@ struct TransactionsTab: View {
     }
 }
 
-struct InsightsTab: View {
+/// Budget and insights in one place: what's left, your limits, and where the money went.
+struct BudgetTab: View {
     var body: some View {
-        MonthPage(title: "Insights") { month, _ in InsightsPanel(month: month.wrappedValue) }
+        MonthPage(title: "Budget", opensOnThisMonth: true) { month, _ in BudgetPanel(month: month.wrappedValue) }
     }
 }
 
-/// A scrolling screen with the month switcher on top.
+/// A scrolling screen with the month switcher on top. Swipe right for the month before, left for the month after.
 struct MonthPage<Content: View>: View {
     @EnvironmentObject var model: AppModel
     let title: String
+    var opensOnThisMonth = false
     @ViewBuilder let content: (Binding<String>, [MonthTotal]) -> Content
     @State private var months: [MonthTotal] = []
     @State private var month: String = AppModel.monthString(Date())
+    @State private var slide: CGFloat = 0       // the page follows your finger a little
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private func neighbour(_ d: Int) -> String? {
+        guard let i = months.firstIndex(where: { $0.month == month }), months.indices.contains(i + d) else { return nil }
+        return months[i + d].month
+    }
+
+    #if os(iOS)
+    private var swipe: MonthSwipe {
+        MonthSwipe { x in
+            guard !reduceMotion else { return }
+            slide = x * (neighbour(x > 0 ? -1 : 1) == nil ? 0.12 : 0.45)      // stiffer when there's no month that way
+        } onEnd: { step in
+            guard step != 0, let next = neighbour(step) else { withAnimation(Motion.spring) { slide = 0 }; return }
+            if !reduceMotion { slide = step > 0 ? 90 : -90 }                    // the new month comes in from its side
+            withAnimation(Motion.spring) { month = next; slide = 0 }
+        }
+    }
+    #endif
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 MonthSwitcher(month: $month, months: months)
-                content($month, months)
+                VStack(alignment: .leading, spacing: 16) { content($month, months) }.offset(x: slide)
             }
             .sensoryFeedback(.selection, trigger: month)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(16)        // the same space under the title as on Overview
         }
-        .navigationTitle(title)
+        #if os(iOS)
+        .gesture(swipe)
+        #endif
+        .tabTitle(title)
         .screenBackground()
         .task { await loadMonths() }
-        .refreshable { await model.pullToRefresh(); await loadMonths() }
+        .onChange(of: model.lastUpdated) { _, _ in Task { await loadMonths() } }       // a split or new payment changes the totals too
+        .logoRefresh { await model.pullToRefresh(); await loadMonths() }
     }
 
     func loadMonths() async {
@@ -45,7 +70,7 @@ struct MonthPage<Content: View>: View {
             let firstLoad = months.isEmpty
             months = m
             // Open on the newest month that has spending, so the charts are never blank at the start of a month.
-            if firstLoad, let cur = m.first(where: { $0.month == month }), cur.spent == 0,
+            if firstLoad, !opensOnThisMonth, let cur = m.first(where: { $0.month == month }), cur.spent == 0,
                let latest = m.last(where: { $0.spent > 0 }) {
                 month = latest.month
             }
@@ -104,36 +129,32 @@ struct MonthlyTransactions: View {
     @Binding var month: String
     let months: [MonthTotal]
     @State private var items: [Transaction] = []
+    @State private var loaded = ""          // the month the list is showing
+    @State private var fresh: [String: Color] = [:]
     @State private var search = ""
+    @State private var only: String?        // one category, picked above the list
     @State private var showAdd = false
     @State private var editing: Transaction?
     @Namespace private var zoom
 
     var shown: [Transaction] {
         let q = search.lowercased()
+        let items = only == nil ? items : items.filter { $0.category == only }
         return q.isEmpty ? items : items.filter { $0.merchant.lowercased().contains(q) || $0.rawName.lowercased().contains(q) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            MonthBarsCard(months: months, selected: $month).appear(0).scrollFade()
-
-            let out = items.filter { $0.amount < 0 }.reduce(0) { $0 - $1.amount }
-            let inn = items.filter { $0.amount > 0 }.reduce(0) { $0 + $1.amount }
-            HStack(spacing: 12) {
-                mini("Money out", Money.format(out))
-                mini("Money in", Money.format(inn))
-                mini("Transactions", "\(items.count)")
-            }
-            .appear(1)
+        LazyVStack(alignment: .leading, spacing: 16) {     // days are built as you reach them
+            MonthBarsCard(months: months, selected: $month, moneyIn: items.filter { $0.amount > 0 }.reduce(0) { $0 + $1.amount }, count: items.count)
+                .appear(0)
 
             HStack(spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Search stores", text: $search).textInputAutocapitalizationNever()
                 }
-                .padding(10)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .padding(.horizontal, 14).frame(height: 42)
+                .background(Theme.card, in: Capsule())
                 Button { showAdd = true } label: {
                     Image(systemName: "plus").font(.body.weight(.bold)).frame(width: 42, height: 42)
                 }
@@ -146,14 +167,27 @@ struct MonthlyTransactions: View {
                 .accessibilityLabel("Add a transaction")
             }
 
+            if chips.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        chip(nil, "All")
+                        ForEach(chips, id: \.self) { chip($0, model.state?.label(for: $0) ?? $0) }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.horizontal, -16)
+                .sensoryFeedback(.selection, trigger: only)
+            }
+
             if shown.isEmpty {
                 Text(search.isEmpty ? "No transactions in \(Dates.month(month))." : "Nothing matches “\(search)”.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(.vertical, 20).frame(maxWidth: .infinity)
             }
-            DayList(items: shown, zoom: zoom, firstIndex: 2) { editing = $0 }
+            DayList(items: shown, zoom: zoom, fresh: fresh, firstIndex: 2) { editing = $0 }
             Text("Tap a transaction to split it, change its category, or see everything from that store.").font(.caption).foregroundStyle(.secondary)
         }
         .task(id: month) { await load() }
+        .onChange(of: chips) { _, now in if let o = only, !now.contains(o) { only = nil } }
         .onChange(of: model.lastUpdated) { _, _ in Task { await load() } }
         .sheet(isPresented: $showAdd) { AddTransactionView { await load() } }
         .sheet(item: $editing) { t in
@@ -162,20 +196,42 @@ struct MonthlyTransactions: View {
         }
     }
 
-    func mini(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text(value).font(.subheadline.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+    /// This month's categories, the ones you spent most on first.
+    private var chips: [String] {
+        Dictionary(grouping: items, by: \.category).mapValues { $0.reduce(0) { $0 + abs($1.amount) } }
+            .sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+    }
+
+    private func chip(_ id: String?, _ label: String) -> some View {
+        let on = only == id
+        return Button { withAnimation(Motion.spring) { only = on ? nil : id } } label: {
+            HStack(spacing: 6) {
+                if let id { Image(systemName: Theme.style(id).icon).font(.caption.weight(.semibold)).foregroundStyle(on ? Theme.onAccent : Theme.style(id).color) }
+                Text(label).font(.subheadline.weight(.medium)).foregroundStyle(on ? Theme.onAccent : .primary)
+            }
+            .padding(.horizontal, 13).frame(height: 34)
+            .background(on ? Theme.accent : Theme.card, in: Capsule())
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .buttonStyle(.press)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     func load() async {
         do {
             let t: [Transaction] = try await model.api.get("api/transactions", query: ["month": month])
-            withAnimation(Motion.spring) { items = t }
-        } catch { model.message = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            guard t != items || loaded != month else { return }
+            guard loaded == month, !items.isEmpty else { items = t; loaded = month; return }
+            // Same month, something new: rows slide in and make room, and what's new or changed lights up.
+            let before = Dictionary(items.map { ($0.id, $0.category) }, uniquingKeysWith: { a, _ in a })
+            let news = t.filter { before[$0.id] != $0.category }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.82)) {
+                items = t
+                if news.count <= 8 { fresh = Dictionary(news.map { ($0.id, Theme.style($0.category).color) }, uniquingKeysWith: { a, _ in a }) }
+            }
+            guard !fresh.isEmpty else { return }
+            Task { try? await Task.sleep(for: .seconds(2)); withAnimation(.easeOut(duration: 0.7)) { fresh = [:] } }
+        } catch { if !Task.isCancelled { model.message = error.localizedDescription } }
     }
 }
 
@@ -194,10 +250,10 @@ struct TxLine: View {
     let t: Transaction
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
-            StoreMark(store: t.merchant, raw: t.rawName, category: t.category, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
+            StoreMark(store: t.merchant, raw: t.rawName, category: t.category, size: 42)
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(t.merchant).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Text(t.merchant).font(.body.weight(.medium)).lineLimit(1)
                     if t.source == "cash" { Pill(text: "cash") }
                     if t.source == "friend" { Pill(text: "friend paid") }
                     if t.pending == 1 && t.category != "pending" { Pill(text: "pending") }
@@ -207,11 +263,11 @@ struct TxLine: View {
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Text(Money.format(t.amount)).font(.subheadline).monospacedDigit()
+            Text((t.amount > 0 ? "+" : "") + Money.format(t.amount)).font(.system(.body, design: .rounded, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(t.amount > 0 ? Theme.accent : .primary)
                 .layoutPriority(1)
         }
-        .padding(.horizontal, 14).padding(.vertical, 11)
+        .padding(.horizontal, 10).padding(.vertical, 10)
         .contentShape(Rectangle())
     }
 }
@@ -221,13 +277,28 @@ struct TxLine: View {
 struct MonthBarsCard: View {
     let months: [MonthTotal]
     @Binding var selected: String
+    var moneyIn = 0.0
+    var count = 0
     @State private var grown = false
     private static let abbr: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MMM"; f.locale = Locale(identifier: "en_GB"); return f }()
 
     func short(_ m: String) -> String { Dates.date(m + "-01").map { Self.abbr.string(from: $0) } ?? m }
 
     var body: some View {
-        Card(title: "Spending by month", trailing: months.first(where: { $0.month == selected }).map { Money.format($0.spent, whole: true) }) {
+        Card {
+            HStack(alignment: .bottom) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Spent").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                    RollingMoney(value: months.first { $0.month == selected }?.spent ?? 0).font(.system(size: 34, weight: .bold, design: .rounded))
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 3) {
+                    if moneyIn > 0 { Text("+\(Money.format(moneyIn)) in").foregroundStyle(Theme.accent) }
+                    Text("\(count) transaction\(count == 1 ? "" : "s")").foregroundStyle(.secondary)
+                }
+                .font(.subheadline).monospacedDigit().contentTransition(.numericText()).animation(Motion.spring, value: count)
+                .padding(.bottom, 5)
+            }
             if months.allSatisfy({ $0.spent == 0 }) {
                 Text("No spending recorded yet.").font(.subheadline).foregroundStyle(.secondary)
             } else {
@@ -239,12 +310,9 @@ struct MonthBarsCard: View {
                                 let on = m.month == selected
                                 Button { withAnimation(Motion.spring) { selected = m.month } } label: {
                                     VStack(spacing: 6) {
-                                        Text(Money.format(m.spent, whole: true))
-                                            .font(.system(size: 10, weight: on ? .semibold : .regular)).monospacedDigit()
-                                            .foregroundStyle(on ? .primary : .secondary).lineLimit(1).fixedSize()
-                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
-                                            .fill(on ? Theme.accent : Theme.accent.opacity(0.3))
-                                            .frame(width: 34, height: max(4, 120 * m.spent / top * (grown ? 1 : 0)))
+                                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                            .fill(on ? Theme.accent : Theme.accent.opacity(0.25))
+                                            .frame(width: 40, height: max(4, 76 * m.spent / top * (grown ? 1 : 0)))
                                             // Bars spring up one after another, newest first.
                                             .animation(.spring(response: 0.6, dampingFraction: 0.72).delay(0.1 + 0.05 * Double(min(months.count - 1 - i, 8))), value: grown)
                                         Text(short(m.month)).font(.caption2.weight(on ? .bold : .regular))
@@ -257,7 +325,7 @@ struct MonthBarsCard: View {
                                 .accessibilityLabel("\(Dates.month(m.month)): \(Money.format(m.spent, whole: true)) spent")
                             }
                         }
-                        .frame(height: 170, alignment: .bottom)
+                        .frame(height: 100, alignment: .bottom)
                         .padding(.horizontal, 2)
                     }
                     .onAppear { proxy.scrollTo(selected, anchor: .trailing) }
@@ -282,13 +350,21 @@ struct CategorizeSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            AppForm {
                 Section {
                     HStack(spacing: 12) {
                         StoreMark(store: t.merchant, raw: t.rawName, category: t.category, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.merchant).font(.headline)
                             Text(Money.format(t.amount)).font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        // The category you're giving it, changing as you choose.
+                        if !category.isEmpty {
+                            CategoryIcon(category: category, size: 36)
+                                .contentTransition(.symbolEffect(.replace))
+                                .animation(Motion.spring, value: category)
+                                .id("category").accessibilityHidden(true)
                         }
                     }
                     NavigationLink {
@@ -307,7 +383,7 @@ struct CategorizeSheet: View {
                 if t.splitPeople != nil || (t.amount < 0 && t.source != "friend" && ["needs", "wants"].contains(group)) {
                     Section {
                         if let n = t.splitPeople {
-                            NavigationLink { OwedView() } label: { Label("Split by \(n) people", systemImage: "person.2.fill") }
+                            NavigationLink { SplitEditor(t: t) { dismiss() } } label: { Label("Split by \(n) people", systemImage: "person.2.fill") }
                         } else {
                             NavigationLink { SplitEditor(t: t) { dismiss() } } label: { Label("Split this bill", systemImage: "person.2.fill") }
                         }
@@ -327,7 +403,7 @@ struct CategorizeSheet: View {
                     }
                 } footer: {
                     if t.pending == 1 {
-                        Text("Your bank hasn't booked this payment yet. Sprout keeps the category you choose when it does.")
+                        Text("Your bank hasn't booked this payment yet. Autarkic keeps the category you choose when it does.")
                     } else {
                         Text(wholeStore ? "Past and future purchases at \(t.merchant) use this category." : "Only this transaction changes.")
                     }
@@ -372,107 +448,7 @@ struct CategorizeSheet: View {
     }
 }
 
-// MARK: Insights
-
-struct InsightsPanel: View {
-    @EnvironmentObject var model: AppModel
-    let month: String
-    @Namespace private var zoom
-    @State private var state: AppState?
-    @State private var recurring: [Recurring] = []
-    @State private var open: TxFilter?      // the category or store you tapped
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if let s = state {
-                CategoryDonutCard(state: s, zoom: zoom) { open = $0 }.appear(0).scrollFade().id("donut-\(month)")
-                StoreBarsCard(state: s, zoom: zoom) { open = $0 }.appear(1).scrollFade().id("stores-\(month)")
-            } else {
-                ProgressView().frame(maxWidth: .infinity, minHeight: 200)
-            }
-            if let advice = model.currentReport?.advice, !advice.isEmpty {
-                Card(title: "Your insights") { TipsList(tips: advice) }.appear(2).scrollFade()
-            }
-            if !recurring.isEmpty {
-                Card(title: "Regular payments", trailing: "\(Money.format(recurring.reduce(0) { $0 + $1.monthly }, whole: true))/mo") {
-                    VStack(spacing: 8) {
-                        ForEach(recurring) { r in
-                            Button {
-                                open = TxFilter(title: r.merchant, month: month, category: r.category, store: r.merchant, stores: [r.merchant])
-                            } label: { HStack(spacing: 10) {
-                                StoreMark(store: r.merchant, category: r.category, size: 28)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(r.merchant).font(.subheadline).lineLimit(1)
-                                    // So rent shows as Rent, not as a subscription.
-                                    Text(model.state?.label(for: r.category) ?? r.category).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text("\(Money.format(r.monthly))/mo").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                            }.contentShape(Rectangle()) }
-                            .buttonStyle(.press)
-                        }
-                    }
-                }
-                .appear(3)
-            }
-            #if os(iOS)
-            if month < AppModel.monthString(Date()) {
-                Button { AppRouter.shared.recapMonth = month } label: {
-                    HStack {
-                        Label("\(Dates.month(month)) recap", systemImage: "sparkles")
-                        Spacer()
-                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                    }
-                    .padding(16)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                }
-                .buttonStyle(.press)
-                .appear(4)
-            }
-            #endif
-            #if os(iOS)
-            NavigationLink { TaxView() } label: {
-                HStack {
-                    Label("Tax estimate", systemImage: "percent")
-                    Text("BETA").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
-                        .foregroundStyle(Theme.orange).background(Theme.orange.opacity(0.16), in: Capsule())
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                .padding(16)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-            }
-            .buttonStyle(.press)
-            .appear(4)
-            #endif
-            NavigationLink {
-                ReportsView().zoomFrom("reports", in: zoom)
-            } label: {
-                HStack {
-                    Label("Weekly reports", systemImage: "calendar")
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                }
-                .padding(16)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                .zoomSource("reports", in: zoom)
-            }
-            .buttonStyle(.press)
-            .appear(4)
-        }
-        .navigationDestination(item: $open) { f in FilteredTransactions(filter: f).zoomFrom(f.id, in: zoom) }
-        .task(id: month) { await load() }
-        .onChange(of: model.lastUpdated) { _, _ in Task { await load() } }
-    }
-
-    func load() async {
-        do {
-            let s: AppState = try await model.api.get("api/state", query: ["month": month])
-            let r: [Recurring] = try await model.api.get("api/recurring")
-            withAnimation(Motion.spring) { state = s; recurring = r }
-        } catch { model.message = error.localizedDescription }
-    }
-}
+// MARK: Where the money went
 
 struct Slice: Identifiable {
     let id: String
@@ -679,42 +655,36 @@ struct PopIn: ViewModifier {
     @State private var shown = false
     func body(content: Content) -> some View {
         content.scaleEffect(shown ? 1 : 0.01).opacity(shown ? 1 : 0)
-            .onReveal { withAnimation(.spring(response: 0.45, dampingFraction: 0.62).delay(delay)) { shown = true } } reset: { shown = false }
+            .onReveal { withReveal(.spring(response: 0.45, dampingFraction: 0.62).delay(delay)) { shown = true } } reset: { shown = false }
     }
 }
 
 // MARK: Budget
 
-struct BudgetView: View {
+struct BudgetPanel: View {
     @EnvironmentObject var model: AppModel
-    @State private var amounts: [String: String] = [:]
-    @State private var suggestions: [BudgetSuggestion] = []
-    @State private var dirty = false
-    @FocusState private var focused: String?
-    @State private var savedCount = 0
-    @State private var justSaved = false
+    let month: String
+    @Namespace private var zoom
+    @State private var state: AppState?     // the month you're looking at
+    @State private var recurring: [Recurring] = []
+    @State private var open: TxFilter?      // the category or store you tapped
+    @State private var editing = false
+    var spent: Double { state?.summary.spent ?? 0 }
+    var limit: Double { state?.spendBudget ?? 0 }       // what you can spend this month
 
-    var spendCats: [Category] { (model.state?.choices ?? []).filter { $0.group == "needs" || $0.group == "wants" } }
-    var saveCats: [Category] { (model.state?.categories ?? []).filter { $0.group == "save" } }
-
-    func value(_ id: String) -> Double {
-        guard let typed = amounts[id] else { return model.state?.budgets[id] ?? 0 }   // before the fields are filled in
-        return Double(typed.replacingOccurrences(of: ",", with: ".")) ?? 0
-    }
-    var total: Double { spendCats.reduce(0) { $0 + value($1.id) } }
-    var spent: Double { model.state?.summary.spent ?? 0 }
+    var thisMonth: Bool { month == AppModel.monthString(Date()) }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 16) {
-            if let s = model.state {
+        VStack(alignment: .leading, spacing: 16) {
+            if let s = state {
+                Button { editing = true } label: {
                     VStack(alignment: .leading, spacing: 8) {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 8) {
-                                Text("Left this month").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
-                                RollingMoney(value: total - spent).font(.system(size: 34, weight: .bold, design: .rounded))
+                                Text(thisMonth ? "Left this month" : "Left in \(Dates.month(month))").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
+                                RollingMoney(value: limit - spent).font(.system(size: 34, weight: .bold, design: .rounded))
                                     .fixedSize()
-                                    .foregroundStyle(total - spent < 0 ? Theme.bad : .primary)
+                                    .foregroundStyle(limit - spent < 0 ? Theme.bad : .primary)
                                 #if os(iOS)
                                 HStack(spacing: 14) {
                                     ForEach(rings(s)) { r in
@@ -733,64 +703,91 @@ struct BudgetView: View {
                             #endif
                         }
                         #if os(macOS)
-                        Meter(fraction: total > 0 ? spent / total : 0, tint: spent > total ? Theme.bad : (spent >= total * 0.8 ? Theme.warn : Theme.accent))
+                        Meter(fraction: limit > 0 ? spent / limit : 0, tint: spent > limit ? Theme.bad : (spent >= limit * 0.8 ? Theme.warn : Theme.accent))
                         #endif
-                        Text("\(Money.format(spent, whole: true)) spent of \(Money.format(total, whole: true)) budget in \(Dates.month(s.month)).")
-                            .font(.caption).foregroundStyle(.secondary)
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(budgetLine(s)).font(.caption).foregroundStyle(.secondary)
+                            Spacer(minLength: 8)
+                            Label("Adjust", systemImage: "slider.horizontal.3").font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
+                        }
                     }
                     .padding(18)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                    .appear(0).scrollFade()
-                section("Needs", spendCats.filter { $0.group == "needs" }, s).appear(1).scrollFade()
-                section("Wants", spendCats.filter { $0.group == "wants" }, s).appear(2).scrollFade()
-                section("Saving", saveCats, s, footer: "Saving doesn't count as spending, so it doesn't change what's left this month.").appear(3).scrollFade()
-                if !suggestions.isEmpty {
-                    Card(title: "Suggestions from your spending") {
-                        ForEach(suggestions) { x in
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text("\(x.label): \(Money.format(x.current, whole: true)) → \(Money.format(x.suggested, whole: true))").font(.subheadline.weight(.medium))
-                                    Text(x.reason).font(.caption).foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Button("Use") { amounts[x.category] = format(x.suggested); dirty = true }
-                                    .buttonStyle(.bordered).tint(.primary)
-                            }
-                        }
-                    }
-                    .appear(4).scrollFade()
                 }
+                .buttonStyle(.press)
+                .accessibilityHint("Opens your monthly budget")
+                .appear(0).scrollFade()
+                CategoryDonutCard(state: s, zoom: zoom) { open = $0 }.appear(1).scrollFade()
+                StoreBarsCard(state: s, zoom: zoom) { open = $0 }.appear(4).scrollFade()
+                insights
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 300)
             }
-            }
-            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .navigationTitle("Budget")
-        .keyboardDone()
-        .screenBackground()
-        .sensoryFeedback(.success, trigger: savedCount)
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) {
-                Button { Task { await save() } } label: {
-                    if justSaved {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
-                            .transition(.symbolEffect(.appear))
-                    } else {
-                        Text("Save").fontWeight(.semibold)
+        .navigationDestination(item: $open) { f in FilteredTransactions(filter: f).zoomFrom(f.id, in: zoom) }
+        #if os(iOS)
+        .sheet(isPresented: $editing) { BudgetEditor(showsMonth: thisMonth) }
+        #endif
+        .task(id: "\(month) \(model.lastUpdated?.timeIntervalSince1970 ?? 0)") { await load() }
+    }
+
+    /// Regular payments, the month's recap and weekly reports.
+    @ViewBuilder var insights: some View {
+        if !recurring.isEmpty {
+            Card(title: "Regular payments", trailing: "\(Money.format(recurring.reduce(0) { $0 + $1.monthly }, whole: true))/mo") {
+                VStack(spacing: 8) {
+                    ForEach(recurring) { r in
+                        Button {
+                            open = TxFilter(title: r.merchant, month: month, category: r.category, store: r.merchant, stores: [r.merchant])
+                        } label: { HStack(spacing: 10) {
+                            StoreMark(store: r.merchant, category: r.category, size: 28)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.merchant).font(.subheadline).lineLimit(1)
+                                // So rent shows as Rent, not as a subscription.
+                                Text(model.state?.label(for: r.category) ?? r.category).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text("\(Money.format(r.monthly))/mo").font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+                        }.contentShape(Rectangle()) }
+                        .buttonStyle(.press)
                     }
                 }
-                .disabled(!dirty && !justSaved)
-                .animation(Motion.spring, value: justSaved)
             }
-            #if os(iOS)
-            #endif
+            .appear(6)
         }
-        .onAppear { if !dirty { fill() } }
-        .onChange(of: model.state?.budgets) { _, _ in if !dirty { fill() } }
-        .task { suggestions = (try? await model.api.get("api/budget_suggestions")) ?? [] }
+        #if os(iOS)
+        if month < AppModel.monthString(Date()) {
+            Button { AppRouter.shared.recapMonth = month } label: { link("\(Dates.month(month)) recap", "sparkles") }
+                .buttonStyle(.press)
+                .appear(7)
+        }
+        #endif
+        NavigationLink { ReportsView().zoomFrom("reports", in: zoom) } label: {
+            link("Weekly reports", "calendar").zoomSource("reports", in: zoom)
+        }
+        .buttonStyle(.press)
+        .appear(7)
+    }
+
+    private func link(_ title: String, _ icon: String) -> some View {
+        HStack {
+            Label(title, systemImage: icon)
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+    }
+
+    func load() async {
+        do {
+            let s: AppState = try await model.api.get("api/state", query: ["month": month])
+            let r: [Recurring] = try await model.api.get("api/recurring")
+            guard !Task.isCancelled else { return }     // you've already moved on to another month
+            // The rings and slices stretch to the new month instead of starting over.
+            if state == nil { state = s; recurring = r } else { withAnimation(.spring(response: 0.5, dampingFraction: 0.86)) { state = s; recurring = r } }
+        } catch { if !Task.isCancelled { model.message = error.localizedDescription } }
     }
 
     #if os(iOS)
@@ -799,70 +796,163 @@ struct BudgetView: View {
         [("Needs", "needs", Theme.accent), ("Wants", "wants", Theme.pink)].map { name, group, color in
             let cats = s.categories.filter { $0.group == group }
             return BudgetRings.Ring(id: name, used: cats.reduce(0) { $0 + (s.summary.byCat[$1.id] ?? 0) },
-                                    budget: cats.reduce(0) { $0 + value($1.id) }, color: color)
+                                    budget: cats.reduce(0) { $0 + (s.budgets[$1.id] ?? 0) }, color: color)
         }
     }
     #endif
 
-    func section(_ title: String, _ cats: [Category], _ s: AppState, footer: String? = nil) -> some View {
-        Card(title: title, trailing: Money.format(cats.reduce(0) { $0 + value($1.id) }, whole: true) + "/mo") {
-            ForEach(Array(cats.enumerated()), id: \.element.id) { i, c in
-                let used = s.summary.byCat[c.id] ?? 0
-                let b = value(c.id)
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 12) {
-                        CategoryIcon(category: c.id, size: 32)
-                        Text(c.label).font(.subheadline.weight(.medium))
-                        Spacer()
-                        HStack(spacing: 2) {
-                            Text("€").foregroundStyle(.secondary)
-                            TextField("0", text: binding(c.id))
-                                #if os(iOS)
-                                .keyboardType(.decimalPad)
-                                #endif
-                                .multilineTextAlignment(.trailing)
-                                .monospacedDigit()
-                                .frame(width: 70)
-                                .focused($focused, equals: c.id)
+    /// "€989 spent of €1,180". The amount per day is on the Overview, from your real balance, so there's only one.
+    func budgetLine(_ s: AppState) -> String {
+        "\(Money.format(spent, whole: true)) spent of \(Money.format(limit, whole: true))"
+    }
+}
+
+#if os(iOS)
+/// Everything about your budget in one place: the month's total, every category and what you want to save.
+struct BudgetEditor: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let showsMonth: Bool                        // opened from this month: shows what's left of it
+    @State private var total = ""               // empty: the categories are added up
+    @State private var amounts: [String: String] = [:]      // only what you've changed
+    @State private var ready = false
+    @State private var busy = false
+    @State private var adding = false
+    @State private var steps = 0
+    @FocusState private var typing: String?
+
+    private var groups: [(String, [Category])] {
+        let all = model.state?.choices ?? []
+        return [("Needs", all.filter { $0.group == "needs" }), ("Wants", all.filter { $0.group == "wants" }),
+                ("Saving", (model.state?.categories ?? []).filter { $0.group == "save" })]
+    }
+    private var used: [String: Double] { model.state?.summary.byCat ?? [:] }
+    private var spent: Double? { showsMonth ? model.state?.summary.spent : nil }
+    private func text(_ id: String) -> String { amounts[id] ?? model.state?.budgets[id].map(Self.plain) ?? "" }
+
+    static func plain(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.2f", v) }
+    private func number(_ s: String?) -> Double { max(0, Double((s ?? "").replacingOccurrences(of: ",", with: ".")) ?? 0) }
+    private var limit: Double { number(total) }
+    private var categories: Double { groups.filter { $0.0 != "Saving" }.flatMap(\.1).reduce(0) { $0 + number(text($1.id)) } }
+    private var budget: Double { limit > 0 ? limit : categories }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVStack(spacing: 16) {
+                    top
+                    ForEach(groups, id: \.0) { name, cats in
+                        Card(title: name, trailing: Money.format(cats.reduce(0) { $0 + number(text($1.id)) }, whole: true) + "/mo") {
+                            ForEach(Array(cats.enumerated()), id: \.element.id) { i, c in
+                                row(c)
+                                if i < cats.count - 1 { Divider() }
+                            }
+                            if name == "Saving" { Text("What you want to put aside each month. Ask Autarkic keeps it out of what you can spend.").font(.caption).foregroundStyle(.secondary) }
                         }
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
                     }
-                    Meter(fraction: b > 0 ? used / b : (used > 0 ? 1 : 0), tint: used > b ? Theme.bad : (used >= b * 0.8 ? Theme.warn : Theme.style(c.id).color))
-                    Text(b > 0 ? "\(Money.format(used, whole: true)) spent · \(used > b ? "\(Money.format(used - b, whole: true)) over" : "\(Money.format(b - used, whole: true)) left")"
-                               : "\(Money.format(used, whole: true)) spent · no budget set")
-                        .font(.caption).foregroundStyle(used > b ? Theme.bad : .secondary)
+                    Button { adding = true } label: {
+                        Label("Add category", systemImage: "plus.circle.fill").font(.body.weight(.semibold))
+                            .frame(maxWidth: .infinity).padding(.vertical, 16).foregroundStyle(Theme.accent)
+                            .background(Theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                    }
+                    .buttonStyle(.press)
                 }
-                .padding(.vertical, 3)
-                .revealWhenSeen()
-                .appear(min(i + 2, 8))      // rows spring in one after another
-                if i < cats.count - 1 { Divider() }
+                .padding(16)
             }
-            if let footer { Text(footer).font(.caption).foregroundStyle(.secondary) }
+            .sheet(isPresented: $adding) {
+                CategoryEditor { id in Task { try? await Task.sleep(for: .milliseconds(450)); typing = id } }      // straight to its budget
+            }
+            .onAppear {
+                guard !ready else { return }
+                ready = true
+                total = model.state?.totalBudget.map(Self.plain) ?? ""
+            }
+            .keyboardDone()
+            .screenBackground()
+            .navigationTitle("Monthly budget").navigationBarTitleDisplayMode(.inline)
+            .sensoryFeedback(.selection, trigger: steps)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        busy = true
+                        let each = Dictionary(uniqueKeysWithValues: groups.flatMap(\.1).map { ($0.id, number(text($0.id))) })
+                        Task {
+                            await model.saveBudgets(each.merging(["total": limit]) { $1 })
+                            dismiss()
+                        }
+                    }
+                    .disabled(busy)
+                }
+            }
         }
     }
 
-    func binding(_ id: String) -> Binding<String> {
-        Binding(get: { amounts[id] ?? "" }, set: { amounts[id] = $0; dirty = true })
+    private var top: some View {
+        VStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("€").font(.system(size: 30, weight: .semibold, design: .rounded)).foregroundStyle(.secondary)
+                TextField(Self.plain(categories.rounded()), text: $total)
+                    .font(.system(size: 48, weight: .bold, design: .rounded)).monospacedDigit()
+                    .keyboardType(.decimalPad).focused($typing, equals: "total").fixedSize()
+                    .accessibilityLabel("Monthly budget in euros")
+            }
+            .frame(maxWidth: .infinity).contentShape(Rectangle())
+            .onTapGesture { typing = "total" }
+            if let spent {
+                let left = budget - spent
+                Text(left >= 0 ? "\(Money.format(left, whole: true)) left"
+                               : "\(Money.format(-left, whole: true)) over already")
+                    .font(.subheadline.weight(.medium)).foregroundStyle(left < 0 ? Theme.bad : .primary)
+            }
+            Text(note).font(.footnote).foregroundStyle(limit > 0 && categories > limit + 0.5 ? Theme.warn : .secondary).multilineTextAlignment(.center)
+            if limit > 0 {
+                Button("Use my categories instead (\(Money.format(categories, whole: true)))") { total = "" }.font(.footnote.weight(.semibold)).tint(Theme.accent)
+            }
+        }
+        .padding(.vertical, 8)
     }
 
-    func format(_ v: Double) -> String { v == v.rounded() ? String(Int(v)) : String(format: "%.2f", v) }
-
-    func fill() {
-        guard let b = model.state?.budgets else { return }
-        amounts = b.mapValues(format)
+    private func row(_ c: Category) -> some View {
+        let v = number(text(c.id)), u = used[c.id] ?? 0, saving = c.group == "save"
+        return HStack(spacing: 12) {
+            CategoryIcon(category: c.id, size: 34)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(c.label).font(.subheadline.weight(.medium)).lineLimit(1).minimumScaleFactor(0.8)
+                Text("\(Money.format(u, whole: true)) \(saving ? "saved" : "spent")").font(.caption).foregroundStyle(!saving && u > v ? Theme.bad : .secondary)
+            }
+            Spacer(minLength: 4)
+            step("minus", c, -5).disabled(v <= 0)
+            TextField("0", text: Binding(get: { text(c.id) }, set: { amounts[c.id] = $0 }))
+                .keyboardType(.decimalPad).multilineTextAlignment(.center).monospacedDigit().font(.body.weight(.semibold))
+                .frame(width: 56).focused($typing, equals: c.id)
+                .accessibilityLabel("\(c.label) budget in euros")
+            step("plus", c, 5)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { typing = c.id }
     }
 
-    func save() async {
-        focused = nil
-        var out: [String: Double] = [:]
-        for c in spendCats + saveCats { out[c.id] = max(0, value(c.id)) }
-        await model.saveBudgets(out)
-        savedCount += 1
-        justSaved = true
-        Task { try? await Task.sleep(for: .seconds(1.6)); justSaved = false }
-        dirty = false
-        fill()
-        suggestions = (try? await model.api.get("api/budget_suggestions")) ?? []
+    /// Goes to the next five euros; hold to keep going.
+    private func step(_ icon: String, _ c: Category, _ d: Double) -> some View {
+        Button {
+            let v = number(text(c.id))
+            amounts[c.id] = Self.plain(max(0, d > 0 ? (v / 5).rounded(.down) * 5 + 5 : (v / 5).rounded(.up) * 5 - 5))
+            steps += 1
+        } label: {
+            Image(systemName: icon).font(.subheadline.weight(.bold)).frame(width: 32, height: 32)
+                .background(Color.primary.opacity(0.08), in: Circle()).contentShape(Circle())
+        }
+        .buttonStyle(.plain).buttonRepeatBehavior(.enabled)
+        .accessibilityLabel("\(d > 0 ? "Raise" : "Lower") \(c.label) by 5 euros")
+    }
+
+    private var note: String {
+        if limit <= 0 { return "Your categories added up. Type a number to set one limit for the whole month instead." }
+        let gap = limit - categories
+        if abs(gap) < 0.5 { return "Your categories add up to exactly this." }
+        return gap > 0 ? "Your categories use \(Money.format(categories, whole: true)) of it."
+                       : "Your categories add up to \(Money.format(-gap, whole: true)) more than this."
     }
 }
+#endif

@@ -112,7 +112,7 @@ fun GuideScreen(close: () -> Unit) {
         }
     }
 
-    Page("Connect your bank", close) {
+    Page("Connect your bank", close, large = true) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 T("Sprout reads your balance and payments through Enable Banking, a service that connects apps to banks. You set up your own access once. It takes about 10 minutes.", size = 15.sp)

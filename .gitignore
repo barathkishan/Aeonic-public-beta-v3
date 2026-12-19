@@ -8,3 +8,11 @@ sprout-setup.json
 sprout-transfer*.json
 GoogleService-Info.plist
 campus-cash/data/
+google-services.json
+local.properties
+.gradle/
+.kotlin/
+.idea/
+*.apk
+Autarkic backup*.json
+Sprout backup*.json

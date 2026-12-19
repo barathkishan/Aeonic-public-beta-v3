@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -50,6 +51,16 @@ sealed interface Screen {
     data object CashIn : Screen
     data object CashCount : Screen
     data class Recap(val month: String) : Screen
+    data object Categories : Screen
+    data class CategoryEdit(val id: String?, val onSaved: (String) -> Unit = {}) : Screen
+    data object Tax : Screen
+    data object FirebaseGuide : Screen
+    data class EditOwed(val id: String) : Screen
+    data class EditSplit(val id: String) : Screen
+    data class EditFriendPaid(val id: String) : Screen
+    /** existing: typing a password to open something, rather than choosing a new one. */
+    data class Password(val title: String, val existing: Boolean, val button: String, val footer: String,
+                        val onDone: suspend (String) -> Unit, val after: () -> Unit = {}) : Screen
 }
 
 @Composable
@@ -77,6 +88,14 @@ fun Show(s: Screen) {
         Screen.CashIn -> CashInScreen(close)
         Screen.CashCount -> CashCountScreen(close)
         is Screen.Recap -> RecapScreen(s.month, close)
+        Screen.Categories -> CategoriesScreen(close)
+        is Screen.CategoryEdit -> CategoryEditScreen(s, close)
+        Screen.Tax -> TaxScreen(close)
+        Screen.FirebaseGuide -> FirebaseGuideScreen(close)
+        is Screen.EditOwed -> OwedScreen(close, s.id)
+        is Screen.EditSplit -> SplitScreen(null, close, s.id)
+        is Screen.EditFriendPaid -> FriendPaidScreen(Screen.FriendPaid(), close, s.id)
+        is Screen.Password -> PasswordScreen(s, close)
     }
 }
 
@@ -134,13 +153,16 @@ private fun TxDetailScreen(id: String, close: () -> Unit) {
     val m = LocalModel.current
     val t = rememberData(id) { listOf(allTx().firstOrNull { it.id == id }) }?.let { it[0] ?: run { LaunchedEffect(Unit) { close() }; return } } ?: return Page("Transaction", close) {}
     var cat by remember { mutableStateOf(t.category) }
+    val waiting = t.pending || t.category == "pending"
     var whole by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val submit = rememberSubmit(close)
     val spending = Categorize.isSpending(t.category)
     Page("Transaction", close, action = {
         SaveAction("Save", (cat != t.category || whole) && cat != "pending" && !submit.busy) {
-            submit(if (whole) "Every purchase at ${t.merchant} now counts as ${Categorize.label(cat)}" else "Category changed") { if (whole) setStoreRule(t.merchant, cat) else setCategory(t.id, cat) }
+            submit(if (whole && !waiting) "Every purchase at ${t.merchant} now counts as ${Categorize.label(cat)}" else "Category changed") {
+                if (whole && !waiting) setStoreRule(t.merchant, cat) else setCategory(t.id, cat)
+            }
         }
     }) {
         item {
@@ -154,11 +176,11 @@ private fun TxDetailScreen(id: String, close: () -> Unit) {
         if (t.people != null) item { Group { FormRow("Split by ${t.people} people", icon = Icons.Default.Group, chevron = true, onClick = { m.open(Screen.Friends) }) } }
         else if (t.amount < 0 && t.source != "friend" && spending) item { Group { FormRow("Split this bill", icon = Icons.Default.Group, chevron = true, onClick = { m.open(Screen.SplitEdit(t.id)) }) } }
         item {
-            if (t.category == "pending") Group(footer = "Your bank hasn't booked this payment yet, and often doesn't say which store it was. Choose the store above if you like. Once it's booked, it moves to the right category.") {
-                FormRow("Pending", icon = Icons.Default.Schedule, color = pal.amber)
-            } else Group(footer = if (whole) "Past and future purchases at ${t.merchant} use this category." else "Only this transaction changes.") {
-                PickRow("Category", allChoices, cat) { cat = it }
-                ToggleRow("Every purchase at ${t.merchant}", whole) { whole = it }
+            Group(footer = if (waiting) "Your bank hasn't booked this payment yet. Sprout keeps the category you choose when it does."
+                else if (whole) "Past and future purchases at ${t.merchant} use this category." else "Only this transaction changes.") {
+                PickRow("Category", (if (cat == "pending") listOf("pending" to "Choose…") else emptyList()) + allChoices, cat) { cat = it }
+                FormRow("New category", icon = Icons.Default.AddCircleOutline, onClick = { m.open(Screen.CategoryEdit(null) { cat = it }) })
+                if (!waiting && t.merchant != "Card payment") ToggleRow("Every purchase at ${t.merchant}", whole) { whole = it }
             }
         }
         item {
@@ -226,12 +248,12 @@ private fun StoresScreen(s: Screen.Stores, close: () -> Unit) {
 private fun ReportsScreen(close: () -> Unit) {
     val m = LocalModel.current
     val weeks = rememberData { listReports() } ?: emptyList()
-    Page("Weekly reports", close) {
+    Page("Weekly reports", close, large = true) {
         item { Group { FormRow("This week so far", icon = Icons.Default.CalendarMonth, chevron = true, onClick = { m.open(Screen.ReportDetail(Day.week(Day.today).first)) }) } }
         item {
             Group("Past weeks") {
                 if (weeks.isEmpty()) FormRow("Reports appear after your first full week.", color = pal.second)
-                weeks.forEach { w -> FormRow("${Dates.short(w.start)} – ${Dates.short(w.end)}", Money.format(w.spent, true), chevron = true, onClick = { m.open(Screen.ReportDetail(w.start)) }) }
+                weeks.forEach { w -> Box(Modifier.zoomSource("wk-${w.start}")) { FormRow("${Dates.short(w.start)} – ${Dates.short(w.end)}", Money.format(w.spent, true), chevron = true, onClick = { m.open(Screen.ReportDetail(w.start), zoom = "wk-${w.start}") }) } }
             }
         }
     }
@@ -293,7 +315,7 @@ private fun FriendsScreen(close: () -> Unit) {
         listTx(Day.monthBounds(Day.lastMonth()).first, Day.today).filter { it.amount < 0 && it.source != "friend" && Categorize.isSpending(it.category) && it.id !in done }.take(12)
     } ?: emptyList()
     val total = m.state?.owedToYou ?: 0.0
-    Page("Friends", close) {
+    Page("Friends", close, large = true) {
         item {
             Group(footer = "Only your own part counts as your spending.") {
                 Column(Modifier.padding(16.dp)) {
@@ -328,12 +350,15 @@ private fun FriendsScreen(close: () -> Unit) {
 }
 
 @Composable
-private fun SplitScreen(txId: String, close: () -> Unit) {
+private fun SplitScreen(txIdIn: String?, close: () -> Unit, splitId: String? = null) {
+    val start = rememberData { splitId?.let { id -> splits().firstOrNull { it.id == id } } }
+    if (splitId != null && start == null) return Page("Split bill", close) {}
+    val txId = start?.txId ?: txIdIn!!
     val t = rememberData { allTx().firstOrNull { it.id == txId } } ?: return Page("Split bill", close) {}
     val total = -t.paid
-    var people by remember { mutableIntStateOf(2) }
-    var owed by remember { mutableStateOf(cents(BillSplit.othersShare(total, 2))) }
-    var with by remember { mutableStateOf("") }
+    var people by remember { mutableIntStateOf(start?.people ?: 2) }
+    var owed by remember { mutableStateOf(cents(start?.owed ?: BillSplit.othersShare(total, 2))) }
+    var with by remember { mutableStateOf(start?.with ?: "") }
     val submit = rememberSubmit(close)
     val v = parseEuro(owed) ?: 0.0
     val ok = v > 0 && v <= total + 0.001
@@ -367,7 +392,7 @@ private fun SettleScreen(id: String, close: () -> Unit) {
     val v = parseEuro(amount) ?: 0.0
     val l = parseEuro(left)
     val takenOff = if (s.manual) 0.0 else r2(BillSplit.othersShare(s.total, s.people) - s.owed)
-    Page("Settle up", close) {
+    Page("Settle up", close, action = { SaveAction("Edit", true) { close(); m.open(if (s.manual) Screen.EditOwed(s.id) else Screen.EditSplit(s.id)) } }) {
         item { Group(error = submit.error) { SplitRow(s); FormRow("Paid back", "${Money.format(s.paidBack)} of ${Money.format(s.owed)}") } }
         if (takenOff >= 0.01) item {
             Group(footer = "You took ${Money.format(takenOff)} off this bill. Add the store and category, so it counts as what it was.") {
@@ -404,24 +429,27 @@ private fun SettleScreen(id: String, close: () -> Unit) {
 }
 
 @Composable
-private fun FriendPaidScreen(f: Screen.FriendPaid, close: () -> Unit) {
+private fun FriendPaidScreen(f: Screen.FriendPaid, close: () -> Unit, editId: String? = null) {
     val m = LocalModel.current
     val splits = rememberData { splits() } ?: return Page("A friend paid", close) {}
+    val editing = rememberData { borrows().firstOrNull { it.id == editId } }
+    if (editId != null && editing == null) return Page("Edit", close) {}
     val from = splits.firstOrNull { it.id == f.fromSplit }
-    val open = if (from == null) splits.filter { it.left > 0 } else emptyList()
-    var store by remember { mutableStateOf("") }
-    var cat by remember { mutableStateOf("groceries") }
-    var paid by remember { mutableStateOf(f.amount?.let(::cents) ?: "") }
-    var people by remember { mutableIntStateOf(1) }
-    var with by remember { mutableStateOf(from?.with ?: "") }
-    var date by remember { mutableStateOf(Day.today) }
+    val open = if (from == null && editing == null) splits.filter { it.left > 0 } else emptyList()
+    var store by remember { mutableStateOf(editing?.merchant ?: "") }
+    var cat by remember { mutableStateOf(editing?.category ?: "groceries") }
+    var paid by remember { mutableStateOf(editing?.total?.let(::cents) ?: f.amount?.let(::cents) ?: "") }
+    var people by remember { mutableIntStateOf(editing?.people ?: 1) }
+    var with by remember { mutableStateOf(editing?.with ?: from?.with ?: "") }
+    var date by remember { mutableStateOf(editing?.date ?: Day.today) }
     var off by remember { mutableStateOf(from?.id ?: open.firstOrNull()?.id ?: "") }
     val submit = rememberSubmit(close)
     val total = parseEuro(paid) ?: 0.0
     val part = r2(total / people)
-    Page("A friend paid", close, action = {
-        SaveAction("Add", store.isNotEmpty() && part > 0 && !submit.busy) {
-            submit("${Money.format(part)} at $store added") { addBorrow(store, cat, total, people, date, with.trim().ifEmpty { null }, off.ifEmpty { null }, from != null) }
+    Page(if (editing == null) "A friend paid" else "Edit", close, action = {
+        SaveAction(if (editing == null) "Add" else "Save", store.isNotEmpty() && part > 0 && !submit.busy) {
+            if (editing != null) submit("Saved") { editBorrow(editing.id, with, store, cat, total, people, date) }
+            else submit("${Money.format(part)} at $store added") { addBorrow(store, cat, total, people, date, with.trim().ifEmpty { null }, off.ifEmpty { null }, from != null) }
         }
     }) {
         item {
@@ -441,6 +469,7 @@ private fun FriendPaidScreen(f: Screen.FriendPaid, close: () -> Unit) {
         item {
             val s = open.firstOrNull { it.id == off }
             Group(error = submit.error, footer = when {
+                editing != null -> "Anything you've already settled stays settled."
                 from != null -> "You already took ${Money.format(f.amount ?: 0.0)} off the ${from.merchant} bill, so what they owe you stays the same."
                 s == null -> "You'll owe them ${Money.format(part)}."
                 part <= s.left -> "They'll owe you ${Money.format(s.left - part)} for that bill."
@@ -462,7 +491,8 @@ private fun PayBackScreen(id: String, close: () -> Unit) {
     var removing by remember { mutableStateOf(false) }
     val submit = rememberSubmit(close)
     val v = parseEuro(amount) ?: 0.0
-    Page("A friend paid", close) {
+    val m = LocalModel.current
+    Page("A friend paid", close, action = { SaveAction("Edit", true) { close(); m.open(Screen.EditFriendPaid(id)) } }) {
         item {
             Group(error = submit.error) {
                 BuyRow(b)
@@ -484,15 +514,22 @@ private fun PayBackScreen(id: String, close: () -> Unit) {
 }
 
 @Composable
-private fun OwedScreen(close: () -> Unit) {
-    var who by remember { mutableStateOf("") }
-    var amount by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var date by remember { mutableStateOf(Day.today) }
-    var cash by remember { mutableStateOf(false) }
+private fun OwedScreen(close: () -> Unit, editId: String? = null) {
+    val e = rememberData { splits().firstOrNull { it.id == editId } }
+    if (editId != null && e == null) return Page("Edit", close) {}
+    var who by remember { mutableStateOf(e?.merchant ?: "") }
+    var amount by remember { mutableStateOf(e?.owed?.let(::cents) ?: "") }
+    var note by remember { mutableStateOf(e?.note ?: "") }
+    var date by remember { mutableStateOf(e?.date ?: Day.today) }
+    var cash by remember { mutableStateOf(e?.lentCash ?: false) }
     val submit = rememberSubmit(close)
     val v = parseEuro(amount) ?: 0.0
-    Page("Someone owes me", close, action = { SaveAction("Add", v > 0 && who.isNotBlank() && !submit.busy) { submit("$who owes you ${Money.format(v)}") { addOwed(who, v, note.trim().ifEmpty { null }, date, cash) } } }) {
+    Page(if (e == null) "Someone owes me" else "Edit", close, action = {
+        SaveAction(if (e == null) "Add" else "Save", v > 0 && who.isNotBlank() && !submit.busy) {
+            if (e != null) submit("Saved") { editOwed(e.id, who, note, v, date, cash) }
+            else submit("$who owes you ${Money.format(v)}") { addOwed(who, v, note.trim().ifEmpty { null }, date, cash) }
+        }
+    }) {
         item { Group(error = submit.error) { TextRow(who, { who = it }, "Who owes you?"); AmountRow("Amount", amount) { amount = it }; TextRow(note, { note = it }, "What for? (optional)"); DateRow(date) { date = it } } }
         item {
             Group(footer = if (cash) "Takes the cash out of your wallet. It doesn't count as spending." else "Did you send it from your bank? Set that transfer's category to Friends so it doesn't count as spending.") {
@@ -515,23 +552,34 @@ fun nextAmount(a: String, k: String): String? = when {
 
 @Composable
 private fun CashPage(title: String, caption: String, amount: String, onAmount: (String) -> Unit, button: String, enabled: Boolean, close: () -> Unit, onDone: () -> Unit, middle: @Composable ColumnScope.() -> Unit) {
-    val haptic = LocalHapticFeedback.current
+    val view = androidx.compose.ui.platform.LocalView.current
+    val noteFocus = remember { mutableStateOf(false) }
     Page(title, close) {
         item {
             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
                 T(caption, color = pal.second, weight = FontWeight.Medium)
-                T("€ " + amount.ifEmpty { "0" }, size = 54.sp, weight = FontWeight.Bold, color = if (amount.isEmpty()) pal.second else pal.text, lines = 1)
-                middle()
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Num("€", 34.sp, color = pal.second, weight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(4.dp))
+                    RollingText(amount.ifEmpty { "0" }, countsDown = false) { Num(it, 60.sp, color = if (amount.isEmpty()) pal.second else pal.text) }
+                }
+                CompositionLocalProvider(LocalNoteFocus provides noteFocus) { middle() }
+                // The keypad steps aside while you type a note, and comes back after.
+                androidx.compose.animation.AnimatedVisibility(!noteFocus.value, enter = androidx.compose.animation.slideInVertically(iosSpring()) { it } + androidx.compose.animation.fadeIn(),
+                    exit = androidx.compose.animation.slideOutVertically(iosSpring()) { it } + androidx.compose.animation.fadeOut()) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("123", "456", "789", ".0⌫").forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.map { it.toString() }.forEach { k ->
                                 Box(Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(14.dp)).background(pal.raised).press(if (k == "⌫") "Delete" else null) {
-                                    nextAmount(amount, k)?.let { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onAmount(it) }
+                                    // A light tap for each key; a warning buzz when it wouldn't make a valid amount.
+                                    val next = nextAmount(amount, k)
+                                    if (next != null) { Haptic.light(view); onAmount(next) } else Haptic.warning(view)
                                 }, Alignment.Center) { if (k == "⌫") Icon(Icons.AutoMirrored.Filled.Backspace, "Delete") else T(k, size = 25.sp, weight = FontWeight.Medium) }
                             }
                         }
                     }
+                }
                 }
                 InkButton(button, Modifier.fillMaxWidth(), enabled, onDone)
             }
@@ -539,9 +587,15 @@ private fun CashPage(title: String, caption: String, amount: String, onAmount: (
     }
 }
 
+private val LocalNoteFocus = compositionLocalOf { mutableStateOf(false) }
+
 @Composable
-private fun NoteField(value: String, onChange: (String) -> Unit, hint: String) =
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.raised).padding(horizontal = 14.dp)) { Field(value, onChange, hint, Modifier.fillMaxWidth().padding(vertical = 14.dp)) }
+private fun NoteField(value: String, onChange: (String) -> Unit, hint: String) {
+    val focus = LocalNoteFocus.current
+    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(pal.raised).padding(horizontal = 14.dp)) {
+        Field(value, onChange, hint, Modifier.fillMaxWidth().padding(vertical = 14.dp).onFocusChanged { focus.value = it.isFocused })
+    }
+}
 
 @Composable
 private fun QuickCashScreen(close: () -> Unit) {
@@ -551,8 +605,9 @@ private fun QuickCashScreen(close: () -> Unit) {
     var cat by remember { mutableStateOf<String?>(null) }
     val submit = rememberSubmit(close)
     val v = parseEuro(amount) ?: 0.0
+    val view = androidx.compose.ui.platform.LocalView.current
     CashPage("Log cash", "Cash spent", amount, { amount = it }, if (v > 0) "Log ${Money.format(v)}" else "Log cash", v > 0 && !submit.busy, close, {
-        submit("Logged ${Money.format(v)} cash") { addManual(note, v, Day.today, false, true, cat) }
+        submit("Logged ${Money.format(v)} cash", { Haptic.success(view) }) { addManual(note, v, Day.today, false, true, cat) }
     }) {
         m.state?.let { Small("In your wallet: ${Money.format(it.cash.balance)}") }
         NoteField(note, { note = it }, "What for? e.g. kebab")
@@ -608,6 +663,7 @@ private fun RecapScreen(month: String, close: () -> Unit) {
     val r = rememberData { recap(month) }
     val pager = rememberPagerState { 5 }
     val scope = rememberCoroutineScope()
+    TickOnChange(pager.currentPage)
     LaunchedEffect(pager.currentPage, r) { if (pager.currentPage == 3 && r != null && r.budgeted > 0 && r.over.isEmpty()) m.celebrations++ }
     CompositionLocalProvider(LocalPalette provides remember { Palette(true) }, LocalContentColor provides Color.White) {
         Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {

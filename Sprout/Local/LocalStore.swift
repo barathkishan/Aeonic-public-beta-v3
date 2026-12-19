@@ -1,6 +1,6 @@
 import Foundation
 
-// Everything Sprout knows, kept in one file on this device. No server, no iCloud, no backups.
+// Everything Autarkic knows, kept in one file on this device. No server, no iCloud, no backups.
 
 struct StoredTx: Codable, Hashable {
     var id: String
@@ -40,6 +40,7 @@ struct EBAccount: Codable, Hashable {
     var balance: Double?
     var balanceType: String?
     var balanceAt: String?
+    var identificationHash: String? = nil   // stays the same when you reconnect; the uid doesn't
 }
 
 struct EBPending: Codable, Hashable {
@@ -90,9 +91,10 @@ struct LocalData: Codable {
     var storePicks: [String: String]?   // transaction id -> the store you chose yourself
     var customCategories: [CustomCategory]?
     var categoryPicks: [String: CategoryPick]?  // categories you chose for payments not booked yet
+    var totalBudget: Double?                    // one limit for all spending each month; nil = your categories added up
 }
 
-/// Reads and writes Sprout's file in the app's private folder. The file is encrypted by iOS while the
+/// Reads and writes Autarkic's file in the app's private folder. The file is encrypted by iOS while the
 /// phone is locked (after the first unlock, so background refresh can still update it) and is excluded
 /// from iCloud and computer backups, so your data stays on this phone only.
 final class LocalStore: Sendable {

@@ -4,7 +4,8 @@ data class Category(val id: String, val label: String, val group: String)
 
 /** Turns messy German bank text into a store name and a category. Port of Categorize.swift. */
 object Categorize {
-    val categories = listOf(
+    /** Sprout's own categories. `categories` adds yours. */
+    val base = listOf(
         Category("housing", "Rent & utilities", "needs"),
         Category("groceries", "Groceries", "needs"),
         Category("drugstore", "Drugstore", "needs"),
@@ -24,12 +25,27 @@ object Categorize {
         Category("friends", "Friends (paying back)", "transfer"),
         Category("income", "Income", "income"),
     )
+
+    private class Tables(val all: List<Category>, val choices: List<Category>, val ids: Set<String>, val byId: Map<String, Category>)
+    @Volatile private var tables = build(emptyList())
+    @Volatile var custom: List<CustomCategory> = emptyList()
+        set(v) { if (v != field) { field = v; tables = build(v) } }
+
+    private fun build(mine: List<CustomCategory>): Tables {
+        // Yours go after "Other", before the ones Sprout sets itself.
+        val cut = base.indexOfFirst { it.id == "other" } + 1
+        val all = base.take(cut) + mine.map { Category(it.id, it.label, it.group) } + base.drop(cut)
+        val choices = all.filter { it.id != "pending" }
+        return Tables(all, choices, choices.map { it.id }.toSet(), all.reversed().associateBy { it.id })
+    }
+
+    val categories get() = tables.all
     /** Categories you can choose or budget for. */
-    val choices = categories.filter { it.id != "pending" }
-    val ids = choices.map { it.id }.toSet()
-    private val byId = categories.associateBy { it.id }
-    fun label(id: String) = byId[id]?.label ?: id.replaceFirstChar { it.uppercase() }
-    fun group(id: String) = byId[id]?.group ?: ""
+    val choices get() = tables.choices
+    val ids get() = tables.ids
+    fun customInfo(id: String) = custom.firstOrNull { it.id == id }
+    fun label(id: String) = tables.byId[id]?.label ?: id.replaceFirstChar { it.uppercase() }
+    fun group(id: String) = tables.byId[id]?.group ?: ""
     fun isSpending(id: String) = group(id) == "needs" || group(id) == "wants"
 
     /** Paid once a month, so judged against the month and never per week. */

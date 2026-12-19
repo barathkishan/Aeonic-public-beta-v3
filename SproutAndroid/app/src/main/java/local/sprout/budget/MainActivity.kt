@@ -23,7 +23,14 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +50,18 @@ import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.delay
 import local.sprout.budget.data.Day
 import local.sprout.budget.ui.*
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeEffect
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+
+/** Four rounded squares, filled: the iPhone's Overview tab icon. */
+val GridIcon = androidx.compose.ui.graphics.vector.ImageVector.Builder("grid", 24.dp, 24.dp, 24f, 24f).apply {
+    listOf(3f to 3f, 13f to 3f, 3f to 13f, 13f to 13f).forEach { (x, y) ->
+        addPath(androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+            "M${x + 2},$y h4 a2,2 0 0 1 2,2 v4 a2,2 0 0 1 -2,2 h-4 a2,2 0 0 1 -2,-2 v-4 a2,2 0 0 1 2,-2 z").toNodes(), fill = androidx.compose.ui.graphics.SolidColor(Color.Black))
+    }
+}.build()
 
 class MainActivity : FragmentActivity() {
     companion object {
@@ -83,11 +102,13 @@ class MainActivity : FragmentActivity() {
     override fun onStart() {
         super.onStart()
         model.skipNextLock = false
+        model.cameBack()
         model.opened()
     }
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations && !model.skipNextLock && !prompting) model.wentAway()
         // Locks whenever you leave, except for a file picker or the PIN screen Sprout opened itself.
         if (!isChangingConfigurations && !model.skipNextLock && !prompting && Prefs.on(this, Prefs.LOCK)) model.locked = true
     }
@@ -112,24 +133,32 @@ class MainActivity : FragmentActivity() {
     private fun Root() {
         val m = model
         var splash by remember { mutableStateOf(true) }
+        var splashGone by remember { mutableStateOf(false) }
+        val hz = remember { HazeState() }
+        // As the launch animation lifts away, the app settles in from slightly smaller, like the iPhone's.
+        val settle by animateFloatAsState(if (splash) 0f else 1f, spring(0.9f, 160f), label = "settle")
         Box(Modifier.fillMaxSize().background(pal.bg)) {
-            if (!m.isSetUp) WelcomeScreen() else {
-                LaunchedEffect(m.locked) {
-                    if (!m.locked && Build.VERSION.SDK_INT >= 33 && !Notify.allowed(this@MainActivity)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                Box(if (m.stack.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}) { Tabs() }
-                // Screens stay alive underneath, so a half-filled form is still there when you come back.
-                m.stack.forEachIndexed { i, s -> key(s) { Layer(i == m.stack.size - 1) { Show(s) } } }
-                BackHandler(m.stack.isNotEmpty()) { m.back() }
+            Box(Modifier.fillMaxSize().graphicsLayer { val s = 0.96f + 0.04f * settle; scaleX = s; scaleY = s; alpha = settle }) {
+                Navigator(hz, showTabBar = m.isSetUp, base = {
+                    if (!m.isSetUp) WelcomeScreen() else {
+                        LaunchedEffect(m.locked) {
+                            if (!m.locked && Build.VERSION.SDK_INT >= 33 && !Notify.allowed(this@MainActivity)) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        key(m.freshStart) {
+                            when (m.tab) { 0 -> OverviewTab(); 1 -> TransactionsTab(); 2 -> InsightsTab(); 3 -> BudgetTab(); else -> CashTab() }
+                        }
+                    }
+                })
+            }
+            BackHandler(m.isSetUp && m.tab != 0 && m.stack.none { !it.closing && (it.kind != Kind.Push || it.tab == m.tab) }) { m.selectTab(0) }
+            m.pendingRestore?.let { p ->
+                AlertDialog({ m.pendingRestore = null }, { TextButton({ m.pendingRestore = null; m.restore(p.data) }) { Text(if (p.keep) "Replace with saved data" else "Replace with backup", color = pal.red) } },
+                    dismissButton = { TextButton({ m.pendingRestore = null; if (p.keep) m.keepMine() }) { Text(if (p.keep) "Keep this phone's data" else "Cancel") } },
+                    title = { Text(if (p.keep) "Replace what's on this phone with your saved data?" else "Replace everything on this phone with this backup?") }, text = { Text(p.text) })
             }
             Confetti(m.celebrations)
-            if (m.isSetUp) m.message?.let { text ->
-                LaunchedEffect(text) { delay(4500); if (m.message == text) m.message = null }
-                Box(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 92.dp).clip(MaterialTheme.shapes.extraLarge).background(pal.text).padding(18.dp, 12.dp)) {
-                    T(text, color = pal.bg, weight = FontWeight.Medium, size = 14.sp)
-                }
-            }
-            if (splash) Splash { splash = false }
+            if (m.isSetUp) Toast(hz, Modifier.align(Alignment.BottomCenter))
+            if (!splashGone) Splash(onReveal = { splash = false }, onGone = { splashGone = true })
         }
         // Its own window, so it also covers menus and dialogs.
         if (m.isSetUp && m.locked && !splash) Dialog({}, DialogProperties(dismissOnBackPress = false, dismissOnClickOutside = false, usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
@@ -142,29 +171,29 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** A short message in a glass capsule: rises from the bottom, grows into place, and leaves after 4 seconds. */
     @Composable
-    private fun Layer(top: Boolean, content: @Composable () -> Unit) {
-        val x = remember { Animatable(0.25f) }
-        LaunchedEffect(Unit) { x.animateTo(0f, tween(260, easing = Ease)) }
-        Box(Modifier.fillMaxSize().graphicsLayer { translationX = size.width * x.value; alpha = 1 - x.value * 3 }.pointerInput(Unit) {}
-            .then(if (top) Modifier else Modifier.clearAndSetSemantics {})) { content() }
-    }
-
-    @Composable
-    private fun Tabs() {
+    private fun Toast(hz: HazeState, modifier: Modifier) {
         val m = model
-        val tabs = listOf("Overview" to Icons.Default.GridView, "Payments" to Icons.AutoMirrored.Filled.List, "Insights" to Icons.Default.BarChart, "Budget" to Icons.Default.PieChart, "Cash" to Icons.Default.Payments)
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).consumeWindowInsets(WindowInsets.navigationBars)) {
-                when (m.tab) { 0 -> OverviewTab(); 1 -> TransactionsTab(); 2 -> InsightsTab(); 3 -> BudgetTab(); else -> CashTab() }
-            }
-            NavigationBar(containerColor = pal.card) {
-                tabs.forEachIndexed { i, (label, icon) ->
-                    NavigationBarItem(m.tab == i, { m.tab = i }, { Icon(icon, null) }, label = { T(label, size = 12.sp, lines = 1) },
-                        colors = NavigationBarItemDefaults.colors(selectedIconColor = pal.accent, selectedTextColor = pal.accent, indicatorColor = pal.accent.copy(alpha = 0.16f)))
-                }
+        var shown by remember { mutableStateOf<String?>(null) }
+        val v = remember { Animatable(0f) }
+        LaunchedEffect(m.message) {
+            val text = m.message
+            if (text != null) {
+                if (shown != null && shown != text) v.animateTo(0f, spring(1f, 600f))
+                shown = text
+                v.animateTo(1f, spring(0.86f, 260f))
+                delay(4000)
+                if (m.message == text) m.message = null
+            } else if (shown != null) {
+                v.animateTo(0f, spring(1f, 300f)); shown = null
             }
         }
-        BackHandler(m.tab != 0 && m.stack.isEmpty()) { m.tab = 0 }
+        val text = shown ?: return
+        Box(modifier.navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 96.dp).graphicsLayer {
+            alpha = v.value.coerceIn(0f, 1f); val s = 0.85f + 0.15f * v.value; scaleX = s; scaleY = s; translationY = (1 - v.value) * 60.dp.toPx()
+        }.clip(CircleShape).hazeEffect(hz, glassStyle()).border(glassEdge(), CircleShape).padding(20.dp, 13.dp)) {
+            T(text, weight = FontWeight.Medium, size = 15.sp, align = androidx.compose.ui.text.style.TextAlign.Center)
+        }
     }
 }

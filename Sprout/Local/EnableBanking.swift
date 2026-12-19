@@ -33,8 +33,8 @@ enum PSU {
 }
 
 /// Enable Banking (PSD2 open banking), called straight from the phone. Port of enablebanking.py.
-/// Flow: POST /auth gives a bank login URL -> you log in at your bank inside Sprout -> the bank sends the
-/// page to the redirect URL with ?code=... (Sprout catches it) -> POST /sessions -> read transactions.
+/// Flow: POST /auth gives a bank login URL -> you log in at your bank inside Autarkic -> the bank sends the
+/// page to the redirect URL with ?code=... (Autarkic catches it) -> POST /sessions -> read transactions.
 enum EB {
     static let api = URL(string: "https://api.enablebanking.com")!
     /// Must match the redirect URL registered for your app in the Enable Banking control panel.
@@ -61,7 +61,14 @@ enum EB {
     }
 }
 
+/// No internet. Kept apart from bank errors, so it never shows up as a problem with your bank.
+struct OfflineError: LocalizedError {
+    static let text = "No internet connection. Autarkic will sync when you're back online."
+    var errorDescription: String? { Self.text }
+}
+
 extension LocalEngine {
+    nonisolated(unsafe) static var sessionConfig = URLSessionConfiguration.default     // tests put a fake bank here
     var ebConfigured: Bool { (data.settings.ebAppId ?? "").isEmpty == false && Keychain.get(EB.keyItem) != nil }
 
     private func b64url(_ d: Data) -> String {
@@ -73,12 +80,12 @@ extension LocalEngine {
     private func jwt() throws -> String {
         if let (t, exp) = tokenCacheValue, exp > Date().addingTimeInterval(60) { return t }
         guard let appId = data.settings.ebAppId, let b64 = Keychain.get(EB.keyItem), let der = Data(base64Encoded: b64) else {
-            throw APIError(message: "Bank sync isn't set up on this iPhone yet. Move your data from your Mac in Settings.")
+            throw APIError(message: "Bank sync isn't set up yet. Go to Settings → Set up bank access.")
         }
         let attrs: [String: Any] = [kSecAttrKeyType as String: kSecAttrKeyTypeRSA, kSecAttrKeyClass as String: kSecAttrKeyClassPrivate]
         var err: Unmanaged<CFError>?
         guard let key = SecKeyCreateWithData(der as CFData, attrs as CFDictionary, &err) else {
-            throw APIError(message: "The Enable Banking key on this iPhone couldn't be read. Move your data from your Mac again.")
+            throw APIError(message: "The Enable Banking key on this iPhone couldn't be read. Set up bank access again in Settings.")
         }
         let now = Int(Date().timeIntervalSince1970)
         let header = try JSONSerialization.data(withJSONObject: ["typ": "JWT", "alg": "RS256", "kid": appId], options: [.sortedKeys])
@@ -114,7 +121,7 @@ extension LocalEngine {
             throw APIError(message: "Your Enable Banking app isn't active. Check it in the Enable Banking control panel.")
         }
         if code == "ASPSP_RATE_LIMIT_EXCEEDED" || status == 429 {
-            throw APIError(message: "Your bank only allows a few automatic updates per day. Sprout will try again later.")
+            throw APIError(message: "Your bank only allows a few automatic updates per day. Autarkic will try again later.")
         }
         if status == 401 { throw APIError(message: "Enable Banking rejected the key. Set up bank access again in Settings.") }
         if code.hasPrefix("PSU_HEADER") { throw PSUHeaderError() }
@@ -131,13 +138,15 @@ extension LocalEngine {
             do { return try await session.data(for: req) }
             catch let e as URLError {
                 attempt += 1
-                if retry.contains(e.code) && attempt < 3 {
+                // Offline: one quick second look (the phone may be switching networks), then say so.
+                let tries = e.code == .notConnectedToInternet ? 2 : 3
+                if retry.contains(e.code) && attempt < tries {
                     try? await Task.sleep(for: .seconds(Double(attempt) * 1.5))
                     continue
                 }
                 switch e.code {
                 case .notConnectedToInternet, .dataNotAllowed:
-                    throw APIError(message: "No internet connection. Sprout will sync when you're back online.")
+                    throw OfflineError()
                 case .timedOut:
                     throw APIError(message: "Enable Banking took too long to answer. Pull down to try again.")
                 case .cancelled, .networkConnectionLost:
@@ -149,10 +158,13 @@ extension LocalEngine {
         }
     }
 
-    /// Waits for a connection instead of failing at once when the phone is between networks.
+    /// With no internet this fails straight away instead of waiting quietly (which looked like a sync), and an old
+    /// answer is never reused: every sync really comes from the bank.
     private static let session: URLSession = {
-        let c = URLSessionConfiguration.default
-        c.waitsForConnectivity = true
+        let c = sessionConfig
+        c.waitsForConnectivity = false
+        c.urlCache = nil
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
         c.timeoutIntervalForResource = 120
         return URLSession(configuration: c)
     }()
@@ -167,7 +179,7 @@ extension LocalEngine {
         }.sorted { ($0["name"] as! String).lowercased() < ($1["name"] as! String).lowercased() }
     }
 
-    /// Begin a bank login. Returns the URL to open inside Sprout.
+    /// Begin a bank login. Returns the URL to open inside Autarkic.
     func startLogin(_ bank: String, _ country: String = "DE") async throws -> String {
         guard let info = try await banks(country).first(where: { ($0["name"] as! String) == bank }) else {
             throw APIError(message: "That bank isn't in Enable Banking's list for Germany.")
@@ -192,7 +204,8 @@ extension LocalEngine {
         if let e = q["error"] { throw APIError(message: "The bank login was not completed: \(q["error_description"] ?? e)") }
         guard let code = q["code"], !code.isEmpty else { throw APIError(message: "The bank didn't send back a login code. Try again.") }
         let pending = data.settings.ebPending
-        if let s = q["state"], let p = pending, s != p.state {
+        // The bank must send back the random value from this attempt, so a link from anywhere else can't finish a login.
+        guard let p = pending, let st = q["state"], st == p.state else {
             throw APIError(message: "That login belongs to an older attempt. Start the connection again.")
         }
         let s = try await call("POST", "/sessions", body: ["code": code])
@@ -204,19 +217,49 @@ extension LocalEngine {
             guard let uid = a["uid"] as? String else { continue }
             let name = (a["name"] as? String) ?? (a["product"] as? String) ?? "Account"
             let iban = (a["account_id"] as? J)?["iban"] as? String
-            if let i = data.ebAccounts.firstIndex(where: { $0.uid == uid }) {
+            let hash = a["identification_hash"] as? String
+            let currency = a["currency"] as? String ?? "EUR"
+            // Reconnecting gives the same account a new uid. Find it again, so its history isn't imported twice.
+            if let i = knownAccount(uid: uid, hash: hash, iban: iban, currency: currency) {
+                if data.ebAccounts[i].uid != uid { moveAccount(from: data.ebAccounts[i].uid, to: uid) }
+                data.ebAccounts[i].uid = uid
                 data.ebAccounts[i].sessionId = sessionId
                 data.ebAccounts[i].validUntil = validUntil
                 data.ebAccounts[i].lastError = nil
+                data.ebAccounts[i].identificationHash = hash ?? data.ebAccounts[i].identificationHash
+                if data.ebAccounts[i].iban == nil { data.ebAccounts[i].iban = iban }
             } else {
                 data.ebAccounts.append(EBAccount(uid: uid, sessionId: sessionId, bank: bank, name: name, iban: iban,
-                                                 currency: a["currency"] as? String ?? "EUR", validUntil: validUntil))
+                                                 currency: currency, validUntil: validUntil, identificationHash: hash))
             }
         }
         data.settings.ebPending = nil
         try commit()
         let sync = await syncAll(first: true)
         return ["bank": bank, "accounts": accounts.count, "sync": sync]
+    }
+
+    /// The account you already have for a login's account: the same uid, then the same identification hash (which
+    /// stays the same across logins), then the same IBAN and currency (for accounts saved before the hash was kept).
+    func knownAccount(uid: String, hash: String?, iban: String?, currency: String) -> Int? {
+        data.ebAccounts.firstIndex { $0.uid == uid }
+            ?? hash.flatMap { h in data.ebAccounts.firstIndex { $0.identificationHash == h } }
+            ?? iban.flatMap { n in data.ebAccounts.firstIndex { $0.iban == n && ($0.currency ?? "EUR") == currency } }
+    }
+
+    /// Gives everything stored for an account its new uid: its payments (their ids include the uid), splits, and the
+    /// stores and categories you chose for them.
+    func moveAccount(from old: String, to new: String) {
+        let prefix = "eb:\(old):"
+        func moved(_ id: String) -> String { id.hasPrefix(prefix) ? "eb:\(new):" + id.dropFirst(prefix.count) : id }
+        for i in data.transactions.indices where data.transactions[i].accountId == old {
+            data.transactions[i].accountId = new
+            data.transactions[i].id = moved(data.transactions[i].id)
+        }
+        for i in (data.splits ?? []).indices { data.splits![i].txId = moved(data.splits![i].txId) }
+        if let p = data.storePicks { data.storePicks = Dictionary(p.map { (moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }) }
+        if let p = data.categoryPicks { data.categoryPicks = Dictionary(p.map { (moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }) }
+        data.settings.unalertedTx = data.settings.unalertedTx?.map(moved)
     }
 
     func removeAccount(_ uid: String) throws {
@@ -280,10 +323,15 @@ extension LocalEngine {
     /// Pull transactions for every connected account. Banks allow only a few unattended pulls a day (PSD2).
     /// userPresent: you started this sync (pull to refresh, Sync now), so the bank is told you're here.
     func syncAll(first: Bool = false, userPresent: Bool = false) async -> J {
-        guard ebConfigured, !syncInFlight else { return ["added": 0, "errors": [String]()] }
+        guard ebConfigured else { return ["added": 0, "synced": 0, "errors": [String]()] }
+        // Already syncing: wait for that one and pass on how it really went.
+        if syncInFlight {
+            while syncInFlight { try? await Task.sleep(for: .milliseconds(150)); if Task.isCancelled { break } }
+            return lastSyncResult
+        }
         syncInFlight = true
         defer { syncInFlight = false }
-        var added = 0
+        var added = 0, synced = 0
         var errors: [String] = []
         for uid in data.ebAccounts.map(\.uid) {
             guard let i = data.ebAccounts.firstIndex(where: { $0.uid == uid }) else { continue }
@@ -326,20 +374,26 @@ extension LocalEngine {
                 do {
                     do { try await fetchBalance(i, psu: psu) }
                     catch is PSUHeaderError where !psu.isEmpty { try await fetchBalance(i, psu: [:]) }
+                } catch let e as OfflineError { errors.append(e.localizedDescription)
                 } catch { errors.append("\(bank): balance not updated (\(error.localizedDescription))") }
                 if let j = data.ebAccounts.firstIndex(where: { $0.uid == uid }) {
                     data.ebAccounts[j].lastSync = Day.nowStamp()
                     data.ebAccounts[j].lastError = nil
                     data.ebAccounts[j].syncedUntil = Day.today
                 }
+                synced += 1
+            } catch let e as OfflineError {
+                errors.append(e.localizedDescription)       // nothing wrong with the bank, so it isn't marked as a bank problem
+                break
             } catch {
                 errors.append("\(bank): \(error.localizedDescription)")
                 if let j = data.ebAccounts.firstIndex(where: { $0.uid == uid }) { data.ebAccounts[j].lastError = error.localizedDescription }
             }
         }
-        data.settings.lastAutoRun = Day.nowStamp()
+        if synced > 0 { data.settings.lastAutoRun = Day.nowStamp() }      // a failed try doesn't count as a sync
         try? commit()
-        return ["added": added, "errors": errors]
+        lastSyncResult = ["added": added, "synced": synced, "errors": errors]
+        return lastSyncResult
     }
 
     func ebAccountsJSON() -> [J] {
@@ -386,7 +440,7 @@ enum PEMKey {
         let b = [UInt8](d)
         var i = 0
         func header(_ tag: UInt8) throws -> Int {
-            guard i < b.count, b[i] == tag else { throw APIError(message: "The key file isn't an RSA key Sprout can read.") }
+            guard i < b.count, b[i] == tag else { throw APIError(message: "The key file isn't an RSA key Autarkic can read.") }
             i += 1
             guard i < b.count else { throw APIError(message: "The key file looks damaged.") }
             var len = Int(b[i]); i += 1

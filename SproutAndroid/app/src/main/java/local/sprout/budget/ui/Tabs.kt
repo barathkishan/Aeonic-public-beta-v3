@@ -10,11 +10,14 @@ import androidx.compose.material.icons.automirrored.filled.Help
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.foundation.border
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -44,10 +47,15 @@ fun OverviewTab() {
     val plans = rememberData { Day.week(Day.today).first.let { planProgress(it) to planProgress(Day.add(it, -7)) } }
     val advice = rememberData { buildWeek(Day.today).advice.take(3) }
     val latest = rememberData { allTx().take(5) }
-    Page("Overview", refresh = true, action = { IconButton({ m.open(Screen.Settings) }) { Icon(Icons.Default.Settings, "Settings") } }) {
+    Page(state = LocalModel.current.tabLists[0], title = "Overview", refresh = true, action = { BarIcon(Icons.Outlined.Settings, "Settings") { m.open(Screen.Settings) } }) {
         if (s == null) { item { Box(Modifier.fillMaxWidth().height(300.dp), Alignment.Center) { CircularProgressIndicator() } }; return@Page }
         val last = s.accounts.mapNotNull { it.lastSync }.maxOrNull()
-        if (last != null) item { Small(if (m.syncing) "Syncing…" else "Bank synced ${ago(last)} · pull down to sync") }
+        if (last != null) item {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Sync, null, Modifier.size(14.dp).spin(m.syncing), tint = pal.second)
+                RollingText(if (m.syncing) "Syncing…" else "Bank synced ${ago(last)} · pull down to sync") { Small(it) }
+            }
+        }
         item { BalanceCard(s) }
         val ended = s.ebConfigured && s.accounts.any { it.expired }
         if (s.accounts.isEmpty() || !s.ebConfigured || ended) item {
@@ -117,7 +125,7 @@ private fun QuickStats(s: AppState) {
 private fun RowScope.Stat(label: String, v: Double, color: Color, icon: ImageVector, sub: String, bad: Boolean, part: Double) =
     Column(Modifier.weight(1f).clip(CardShape).background(pal.card).padding(16.dp), Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, Modifier.size(16.dp), tint = color)
+            Icon(icon, null, Modifier.size(16.dp).bounceOnAppear(350), tint = color)
             T(label, size = 14.sp, color = pal.second, lines = 1)
         }
         RollingMoney(v, 27.sp, true, if (bad) pal.red else pal.text)
@@ -170,7 +178,7 @@ fun Tips(tips: List<Tip>) = tips.forEach { t ->
 @Composable
 fun TxLine(t: Tx) {
     val m = LocalModel.current
-    Row(Modifier.fillMaxWidth().press { m.open(Screen.TxDetail(t.id)) }.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().zoomSource("tx-${t.id}").press { m.open(Screen.TxDetail(t.id), zoom = "tx-${t.id}") }.padding(horizontal = 16.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         StoreMark(t.merchant, t.category, 36.dp, t.rawName)
         Column(Modifier.weight(1f)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -215,10 +223,15 @@ private fun rememberMonth(): Pair<List<MonthTotal>, MutableState<String>> {
 @Composable
 private fun MonthSwitcher(months: List<MonthTotal>, month: MutableState<String>) {
     val i = months.indexOfFirst { it.month == month.value }
-    Row(Modifier.fillMaxWidth().clip(CircleShape).background(pal.card).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ month.value = months[i - 1].month }, enabled = i > 0) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month") }
-        T(Dates.month(month.value), Modifier.weight(1f), 17.sp, FontWeight.SemiBold, align = TextAlign.Center)
-        IconButton({ month.value = months[i + 1].month }, enabled = i >= 0 && i < months.size - 1) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month") }
+    var dir by remember { mutableIntStateOf(1) }
+    var backTaps by remember { mutableIntStateOf(0) }
+    var nextTaps by remember { mutableIntStateOf(0) }
+    TickOnChange(month.value)
+    Row(Modifier.fillMaxWidth().clip(CircleShape).background(glass()).border(glassEdge(), CircleShape).padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton({ dir = -1; backTaps++; month.value = months[i - 1].month }, enabled = i > 0) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous month", Modifier.bounceOn(backTaps)) }
+        // The month name rolls down going back and up going forward, like the iPhone's.
+        Box(Modifier.weight(1f), Alignment.Center) { RollingText(Dates.month(month.value), countsDown = dir < 0) { T(it, size = 17.sp, weight = FontWeight.SemiBold, lines = 1) } }
+        IconButton({ dir = 1; nextTaps++; month.value = months[i + 1].month }, enabled = i >= 0 && i < months.size - 1) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next month", Modifier.bounceOn(nextTaps)) }
     }
 }
 
@@ -229,7 +242,7 @@ fun TransactionsTab() {
     val items = rememberData(month.value) { monthTx(month.value) } ?: emptyList()
     var search by remember { mutableStateOf("") }
     val shown = items.filter { search.isBlank() || it.merchant.contains(search.trim(), true) || it.rawName.contains(search.trim(), true) }
-    Page("Transactions", refresh = true, action = { IconButton({ m.open(Screen.AddTx) }) { Icon(Icons.Default.Add, "Add a transaction") } }) {
+    Page(state = LocalModel.current.tabLists[1], title = "Transactions", refresh = true) {
         item { MonthSwitcher(months, month) }
         item {
             SCard("Spending by month", months.firstOrNull { it.month == month.value }?.let { Money.format(it.spent, true) }) {
@@ -244,7 +257,12 @@ fun TransactionsTab() {
                 }
             }
         }
-        item { SearchField(search, { search = it }, "Search stores") }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SearchField(search, { search = it }, "Search stores") }
+                GlassIcon(Icons.Default.Add, "Add a transaction") { m.open(Screen.AddTx) }
+            }
+        }
         if (shown.isEmpty()) item {
             T(if (search.isBlank()) "No transactions in ${Dates.month(month.value)}." else "Nothing matches “$search”.", Modifier.fillMaxWidth().padding(20.dp), color = pal.second, align = TextAlign.Center)
         }
@@ -270,7 +288,7 @@ fun InsightsTab() {
     val s = rememberData(month.value) { state(month.value) }
     val advice = rememberData { buildWeek(Day.today).advice }
     val recurring = rememberData { recurring() }
-    Page("Insights", refresh = true) {
+    Page(state = LocalModel.current.tabLists[2], title = "Insights", refresh = true) {
         item { MonthSwitcher(months, month) }
         if (s != null) {
             item { key(s.month) { CategoryCard(s) } }
@@ -280,7 +298,7 @@ fun InsightsTab() {
         if (!recurring.isNullOrEmpty()) item {
             SCard("Regular payments", "${Money.format(recurring.sumOf { it.monthly }, true)}/mo") {
                 recurring.forEach { r ->
-                    RowItem(r.merchant, Categorize.label(r.category), Modifier.press { m.open(Screen.Filtered(r.merchant, month.value, r.category, r.merchant)) },
+                    RowItem(r.merchant, Categorize.label(r.category), Modifier.zoomSource("rec-${r.merchant}").press { m.open(Screen.Filtered(r.merchant, month.value, r.category, r.merchant), zoom = "rec-${r.merchant}") },
                         { StoreMark(r.merchant, r.category, 30.dp) }) { T("${Money.format(r.monthly)}/mo", color = pal.second) }
                 }
             }
@@ -288,7 +306,7 @@ fun InsightsTab() {
         if (month.value < Day.thisMonth) item {
             SCard(modifier = Modifier.press { m.open(Screen.Recap(month.value)) }, padding = 16.dp) { RowItem("${Dates.month(month.value)} recap", icon = { Icon(Icons.Default.AutoAwesome, null, tint = pal.accent) }, end = { Chevron() }) }
         }
-        item { SCard(modifier = Modifier.press { m.open(Screen.Reports) }, padding = 16.dp) { RowItem("Weekly reports", icon = { Icon(Icons.Default.CalendarMonth, null, tint = pal.accent) }, end = { Chevron() }) } }
+        item { SCard(modifier = Modifier.zoomSource("reports").press { m.open(Screen.Reports, zoom = "reports") }, padding = 16.dp) { RowItem("Weekly reports", icon = { Icon(Icons.Default.CalendarMonth, null, tint = pal.accent) }, end = { Chevron() }) } }
     }
 }
 
@@ -302,7 +320,7 @@ private fun CategoryCard(s: AppState) {
     val m = LocalModel.current
     val cats = s.summary.byCat.filter { Categorize.isSpending(it.key) && it.value > 0 }.entries.sortedByDescending { it.value }
     val total = cats.sumOf { it.value }
-    fun open(id: String) = m.open(Screen.Filtered(Categorize.label(id), s.month, id, null))
+    fun open(id: String) = m.open(Screen.Filtered(Categorize.label(id), s.month, id, null), zoom = "cat-$id")
     SCard("Spent by category", if (total > 0) Money.format(total, true) else null) {
         if (cats.isEmpty()) { Small("No spending in ${Dates.month(s.month)}."); return@SCard }
         Box(Modifier.fillMaxWidth(), Alignment.Center) {
@@ -310,11 +328,12 @@ private fun CategoryCard(s: AppState) {
         }
         Column {
             cats.forEach { (id, v) ->
-                Row(Modifier.fillMaxWidth().press { open(id) }.padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().zoomSource("cat-$id").press { open(id) }.padding(vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     CategoryIcon(id, 28.dp)
-                    T(Categorize.label(id), Modifier.weight(1f), lines = 1)
-                    T(Money.format(v))
-                    Small("${(v / total * 100).roundToInt()}%", Modifier.width(34.dp), align = TextAlign.End)
+                    T(Categorize.label(id), Modifier.weight(1f), 16.sp, lines = 1)
+                    T(Money.format(v), size = 16.sp)
+                    Small("${(v / total * 100).roundToInt()}%", Modifier.width(38.dp), align = TextAlign.End)
+                    Chevron()
                 }
             }
         }
@@ -329,7 +348,7 @@ private fun StoreCard(s: AppState) {
     val shops = all.filter { it.category != "housing" && it.category != "insurance" }       // rent would dwarf the rest of the chart
     val k = pal.slots.size
     val colors = shops.mapIndexed { i, x -> x.merchant to pal.slots[if (i == shops.size - 1 && i > 0 && i % k == 0) 2 else i % k] }.toMap()
-    fun open(x: StoreStat) = m.open(Screen.Filtered(x.merchant, s.month, x.category, x.merchant))
+    fun open(x: StoreStat) = m.open(Screen.Filtered(x.merchant, s.month, x.category, x.merchant), zoom = "store-${x.merchant}")
     SCard("Spent by store", if (all.isEmpty()) null else "${all.size} store${if (all.size == 1) "" else "s"}") {
         if (all.isEmpty()) { Small("No purchases in ${Dates.month(s.month)}."); return@SCard }
         if (shops.isNotEmpty()) Box(Modifier.fillMaxWidth().height(260.dp), Alignment.Center) {
@@ -351,7 +370,7 @@ private fun StoreCard(s: AppState) {
         if (shops.size < all.size) Small("The chart leaves out rent and insurance.")
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             (if (showAll) all else all.take(8)).forEach { x ->
-                Column(Modifier.press { open(x) }.padding(vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.zoomSource("store-${x.merchant}").press { open(x) }.padding(vertical = 2.dp), Arrangement.spacedBy(6.dp)) {
                     RowItem(x.merchant, "${x.count} purchase${if (x.count == 1) "" else "s"} · ${Categorize.label(x.category)}", icon = { StoreMark(x.merchant, x.category, 30.dp) }) { T(Money.format(x.total)) }
                     Meter(x.total / all[0].total, colors[x.merchant] ?: Color.Gray)
                 }
@@ -369,25 +388,35 @@ fun BudgetTab() {
     val s = m.state
     val focus = LocalFocusManager.current
     val typed = remember { mutableStateMapOf<String, String>() }       // only what you've changed
+    var typedTotal by remember { mutableStateOf<String?>(null) }
     val suggestions = rememberData { budgetSuggestions() }
     var saved by remember { mutableStateOf(false) }
-    LaunchedEffect(saved) { if (saved) { delay(1600); saved = false } }
+    val view = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(saved) { if (saved) { Haptic.success(view); delay(1600); saved = false } }
     fun plain(v: Double) = if (v == v.toInt().toDouble()) "${v.toInt()}" else cents(v)
     fun value(id: String) = typed[id]?.let { parseEuro(it) ?: 0.0 } ?: s?.budgets?.get(id) ?: 0.0
-    Page("Budget", action = {
-        if (saved) Icon(Icons.Default.CheckCircle, "Saved", Modifier.padding(12.dp), tint = pal.accent)
-        else SaveAction("Save", typed.isNotEmpty()) {
+    Page(state = LocalModel.current.tabLists[3], title = "Budget", action = {
+        if (saved) {
+            val pop = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(Unit) { pop.animateTo(1f, iosSpring(0.4f, 0.6f)) }
+            Icon(Icons.Default.CheckCircle, "Saved", Modifier.padding(11.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }, tint = pal.accent)
+        }
+        else SaveAction("Save", typed.isNotEmpty() || typedTotal != null) {
             focus.clearFocus()
             val b = typed.keys.associateWith { value(it) }
-            m.act { saveBudgets(b) }
+            val t = typedTotal?.let { parseEuro(it) ?: 0.0 }
+            m.act { saveBudgets(b, t) }
             typed.clear()
+            typedTotal = null
             saved = true
         }
     }) {
         if (s == null) return@Page
         val cats = Categorize.choices.filter { Categorize.isSpending(it.id) }
-        val total = cats.sumOf { value(it.id) }
-        val left = total - s.summary.spent
+        val total = cats.sumOf { value(it.id) }                     // categories added up
+        val totalLimit = typedTotal?.let { parseEuro(it) ?: 0.0 } ?: s.totalBudget ?: 0.0
+        val limit = if (totalLimit > 0) totalLimit else total       // what you can spend this month
+        val left = limit - s.summary.spent
         item {
             SCard {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -406,7 +435,38 @@ fun BudgetTab() {
                         Triple(n, if (b > 0) used / b else if (used > 0) 1.1 else 0.0, c)
                     })
                 }
-                Small("${Money.format(s.summary.spent, true)} spent of ${Money.format(total, true)} budget in ${Dates.month(s.month)}.")
+                Small("${Money.format(s.summary.spent, true)} spent of ${Money.format(limit, true)} ${if (totalLimit > 0) "total budget" else "budget"} in ${Dates.month(s.month)}.")
+            }
+        }
+        item {
+            // One limit for everything you spend in a month, on top of (or instead of) the category budgets.
+            val spent = s.summary.spent
+            val tLeft = totalLimit - spent
+            SCard("Total budget", if (totalLimit > 0) "per month" else null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(32.dp).clip(CircleShape).background(pal.accent), Alignment.Center) { T("€", size = 18.sp, weight = FontWeight.Bold, color = pal.bg) }
+                    Column(Modifier.weight(1f)) {
+                        T("Monthly total", weight = FontWeight.Medium)
+                        Small(if (totalLimit > 0) "Everything you spend counts against this" else "Not set: your categories add up to ${Money.format(total, true)}")
+                    }
+                    Row(Modifier.clip(RoundedCornerShape(10.dp)).background(pal.faint).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        T("€", color = pal.second)
+                        Field(typedTotal ?: s.totalBudget?.let(::plain) ?: "", { typedTotal = it }, plain(total), Modifier.width(76.dp).padding(vertical = 11.dp), number = true, end = true)
+                    }
+                }
+                if (totalLimit > 0) {
+                    Meter(spent / totalLimit, if (spent > totalLimit) pal.red else if (spent >= totalLimit * 0.8) pal.amber else pal.accent)
+                    Small(if (tLeft >= 0) "${Money.format(spent, true)} spent · ${Money.format(tLeft, true)} left" + (if (s.daysLeft > 0) " · about ${Money.format(tLeft / s.daysLeft, true)} a day" else "")
+                        else "${Money.format(spent, true)} spent · ${Money.format(-tLeft, true)} over", color = if (tLeft < 0) pal.red else pal.second)
+                    Line()
+                    val gap = totalLimit - total
+                    Row {
+                        Small("Your categories", Modifier.weight(1f), color = pal.text)
+                        Small(if (abs(gap) < 0.5) "${Money.format(total, true)}: matches" else if (gap > 0) "${Money.format(total, true)} · ${Money.format(gap, true)} not given out"
+                            else "${Money.format(total, true)} · ${Money.format(-gap, true)} more than your total", color = if (gap < -0.5) pal.amber else pal.second)
+                    }
+                    TextButton({ typedTotal = "" }) { T("Use my categories instead", size = 13.sp, weight = FontWeight.SemiBold, color = pal.accent) }
+                } else Small("Set one number for the whole month, like €800. Overview then shows what's left of it, and the category budgets below stay as a guide.")
             }
         }
         listOf("Needs" to "needs", "Wants" to "wants", "Saving" to "save").forEach { (title, group) ->
@@ -457,7 +517,7 @@ fun CashTab() {
     val c = m.state?.cash
     val history = rememberData { monthTx(Day.thisMonth).filter { it.source == "cash" || it.category == "cashout" } }
     var deleting by remember { mutableStateOf<Tx?>(null) }
-    Page("Cash") {
+    Page(state = LocalModel.current.tabLists[4], title = "Cash") {
         if (c == null) return@Page
         item {
             SCard {
@@ -478,8 +538,9 @@ fun CashTab() {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(Triple("Spent", Icons.Default.RemoveCircle to pal.orange, Screen.QuickCash), Triple("Got cash", Icons.Default.AddCircle to pal.accent, Screen.CashIn),
                     Triple("Count it", Icons.Default.Calculate to pal.violet, Screen.CashCount)).forEach { (l, st, screen) ->
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(pal.card).press { m.open(screen) }.padding(vertical = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-                        Icon(st.first, null, Modifier.size(28.dp), tint = st.second); T(l, weight = FontWeight.Medium)
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(glass()).border(glassEdge(), RoundedCornerShape(22.dp)).press { m.open(screen) }.padding(vertical = 18.dp),
+                        Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally) {
+                        Icon(st.first, null, Modifier.size(30.dp), tint = st.second); T(l, size = 17.sp, weight = FontWeight.Medium)
                     }
                 }
             }
@@ -490,17 +551,20 @@ fun CashTab() {
             }
         }
         item {
-            SCard("Cash this month") {
+            SCard("Cash this month", if (history.isNullOrEmpty()) null else "Swipe left to delete") {
                 if (history.isNullOrEmpty()) Small("Nothing yet. Tap Spent when you pay with cash.")
                 history?.forEach { t ->
                     val atm = t.category == "cashout"
                     val plus = t.amount > 0 || (atm && t.source != "cash")
                     val color = if (atm) pal.sky else if (plus) pal.accent else pal.orange
-                    RowItem(if (atm) (if (t.amount < 0) "ATM withdrawal" else "Cash deposit") else t.merchant, "${Dates.short(t.date)} · ${if (atm) (if (t.amount < 0) "into your wallet" else "out of your wallet") else Categorize.label(t.category)}",
-                        icon = { TintIcon(if (atm) Icons.Default.AccountBalance else if (plus) Icons.Default.Add else Icons.Default.Payments, color) }) {
-                        val into = if (atm) t.amount < 0 else t.amount > 0
-                        T((if (into) "+" else "−") + Money.format(abs(t.amount)), weight = FontWeight.SemiBold, color = if (into) pal.accent else pal.text)
-                        if (t.source == "cash") IconButton({ deleting = t }, Modifier.size(36.dp)) { Icon(Icons.Default.DeleteOutline, "Delete ${t.merchant}", tint = pal.second) }
+                    // Swipe left (or hold) to delete cash you logged, as on iPhone. ATM withdrawals come from the bank.
+                    SwipeAction("Delete", enabled = t.source == "cash", onAction = { m.act("Deleted ${Money.format(abs(t.amount))} cash") { deleteTx(t.id) } }) {
+                        RowItem(if (atm) (if (t.amount < 0) "ATM withdrawal" else "Cash deposit") else t.merchant, "${Dates.short(t.date)} · ${if (atm) (if (t.amount < 0) "into your wallet" else "out of your wallet") else Categorize.label(t.category)}",
+                            Modifier.background(pal.card).padding(vertical = 6.dp),
+                            icon = { TintIcon(if (atm) Icons.Default.AccountBalance else if (plus) Icons.Default.Add else Icons.Default.Payments, color) }) {
+                            val into = if (atm) t.amount < 0 else t.amount > 0
+                            T((if (into) "+" else "−") + Money.format(abs(t.amount)), weight = FontWeight.SemiBold, color = if (into) pal.accent else pal.text)
+                        }
                     }
                 }
             }

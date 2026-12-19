@@ -55,7 +55,7 @@ struct BanksView: View {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }
             } header: { Text("Connect a bank") } footer: {
-                Text("You log in once. Access lasts up to 180 days, and Sprout syncs every 6 hours while your Mac is on.")
+                Text("You log in once. Access lasts up to 180 days, and Autarkic syncs every 6 hours while your Mac is on.")
             }
         }
         .formStyle(.grouped)
@@ -97,7 +97,7 @@ struct BanksView: View {
 
 extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
 
-/// The bank's login page inside Sprout. When the bank sends the browser back to Sprout's
+/// The bank's login page inside Autarkic. When the bank sends the browser back to Autarkic's
 /// callback address we catch it here, so there's nothing to copy and paste.
 struct BankLoginSheet: View {
     let url: URL
@@ -175,7 +175,7 @@ struct PairingView: View {
             Section {
                 if let code, status?.open == true {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("On your iPhone, open Sprout and enter:").foregroundStyle(.secondary)
+                        Text("On your iPhone, open Autarkic and enter:").foregroundStyle(.secondary)
                         Text(code.map { String($0) }.joined(separator: " "))
                             .font(.system(size: 44, weight: .bold, design: .monospaced))
                             .textSelection(.enabled)
@@ -187,7 +187,7 @@ struct PairingView: View {
                         .buttonStyle(.ink)
                 }
                 if case .running(network: false) = backend.status {
-                    Text("Sprout's engine is running without network access, so iPhones can't reach it. Quit any other copy of Sprout, then Restart engine in Settings.")
+                    Text("Autarkic's engine is running without network access, so iPhones can't reach it. Quit any other copy of Autarkic, then Restart engine in Settings.")
                         .font(.caption).foregroundStyle(Theme.bad)
                 }
             } header: { Text("Pair your iPhone") } footer: {
@@ -240,7 +240,7 @@ struct MacSettingsView: View {
 
     var body: some View {
         Form {
-            Section("Sprout's engine") {
+            Section("Autarkic's engine") {
                 LabeledContent("Status") {
                     switch backend.status {
                     case .starting: Text("Starting…")
@@ -254,7 +254,7 @@ struct MacSettingsView: View {
                     Button("Restart engine") { Task { await backend.restart(); await model.refresh() } }
                     Button("Show log") { NSWorkspace.shared.open(URL(fileURLWithPath: backend.logPath)) }
                 }
-                Toggle("Open Sprout when I log in", isOn: Binding(get: { backend.launchAtLogin }, set: { backend.setLaunchAtLogin($0) }))
+                Toggle("Open Autarkic when I log in", isOn: Binding(get: { backend.launchAtLogin }, set: { backend.setLaunchAtLogin($0) }))
             }
             Section("Cash") {
                 HStack {
@@ -273,7 +273,7 @@ struct MacSettingsView: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.message = "Choose the Sprout folder (the one with app.py and .venv)"
+        panel.message = "Choose the Autarkic folder (the one with app.py and .venv)"
         if panel.runModal() == .OK, let url = panel.url {
             backend.folder = url.path
             Task { await backend.restart(); await model.refresh() }
@@ -292,8 +292,8 @@ struct MenuBarContent: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                SproutLogo().frame(width: 18, height: 18)
-                Text("Sprout").font(.headline)
+                AutarkicLogo().frame(width: 18, height: 18)
+                Text("Autarkic").font(.headline)
             }
             if let s = model.state {
                 row("Bank balance", s.balance?.total.map { Money.format($0) } ?? "–")
@@ -319,10 +319,10 @@ struct MenuBarContent: View {
             }
             .textFieldStyle(.roundedBorder)
             Divider()
-            Button("Open Sprout") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
+            Button("Open Autarkic") { openWindow(id: "main"); NSApp.activate(ignoringOtherApps: true) }
             Button("Sync bank now") { Task { await model.syncBank() } }
             SettingsLink { Text("Settings & iPhone pairing…") }
-            Button("Quit Sprout") { NSApp.terminate(nil) }
+            Button("Quit Autarkic") { NSApp.terminate(nil) }
         }
         .padding(14)
         .frame(width: 300)

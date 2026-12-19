@@ -12,26 +12,21 @@ struct OverviewView: View {
                     BalanceHeader(state: s).appear(0).scrollFade()
                     #if os(iOS)
                     QuickStats(state: s).appear(1).scrollFade()
-                    SpendLineCard().revealWhenSeen().appear(2).scrollFade()
-                    OwedCard(total: s.owedToYou ?? 0).appear(3).scrollFade()
+                    PerDayCard().revealWhenSeen().appear(2).scrollFade()
                     #else
                     QuickStats(state: s).appear(1).scrollFade()
                     #endif
-                    ChallengesCard(plan: model.plan).revealWhenSeen().appear(3).scrollFade()
                     #if os(macOS)
+                    ChallengesCard(plan: model.plan).revealWhenSeen().appear(3).scrollFade()
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16, alignment: .top)], spacing: 16) {
                         CategoryChartCard(state: s)
                         StoreChartCard(state: s)
                     }
-                    #endif
-                    #if os(iOS)
-                    LatestCard().appear(3).scrollFade()     // cash has its own tab
-                    #else
                     CashWalletCard(cash: s.cash).appear(3).scrollFade()
-                    #endif
                     if let advice = model.currentReport?.advice, !advice.isEmpty {
                         Card(title: "Insights") { TipsList(tips: Array(advice.prefix(3))) }.appear(4).scrollFade()
                     }
+                    #endif
                 } else if model.isLoading {
                     ProgressView("Loading your numbers…").frame(maxWidth: .infinity, minHeight: 300)
                 } else {
@@ -39,8 +34,8 @@ struct OverviewView: View {
                     ContentUnavailableView("Couldn't load your numbers", systemImage: "exclamationmark.triangle",
                                            description: Text(model.message ?? "Pull down to try again."))
                     #else
-                    ContentUnavailableView("Sprout isn't reachable", systemImage: "wifi.slash",
-                                           description: Text(model.message ?? "Open Sprout on your Mac and try again."))
+                    ContentUnavailableView("Autarkic isn't reachable", systemImage: "wifi.slash",
+                                           description: Text(model.message ?? "Try again in a moment."))
                     #endif
                 }
             }
@@ -49,14 +44,10 @@ struct OverviewView: View {
             .frame(maxWidth: .infinity)
         }
         .screenBackground()
-        .refreshable { await model.pullToRefresh() }  // on iPhone this also pulls new transactions from your bank
-        .navigationTitle("Overview")
+        .logoRefresh { await model.pullToRefresh() }  // on iPhone this also pulls new transactions from your bank
+        .tabTitle("Overview")
         #if os(iOS)
-        .toolbar {   // the tab bar fits five, so Settings lives here
-            ToolbarItem(placement: .topBarTrailing) {
-                NavigationLink { PhoneSettingsView() } label: { Image(systemName: "gearshape").foregroundStyle(Color.primary) }.accessibilityLabel("Settings")
-            }
-        }
+        .askSprout()
         #endif
     }
 }
@@ -69,20 +60,23 @@ struct StatusLine: View {
                 .font(.caption).foregroundStyle(.secondary)
         } else if model.state?.demo == true {
             Label("Demo data", systemImage: "theatermasks").font(.caption).foregroundStyle(.secondary)
+        } else if !model.online, let last = model.lastBankSync {
+            Label("No internet · bank last synced \(last.formatted(.relative(presentation: .named)))", systemImage: "wifi.slash")
+                .font(.caption).foregroundStyle(.secondary)
         } else if let last = model.lastBankSync {
             Label {
-                Text(model.isLoading ? "Syncing…" : "Bank synced \(last.formatted(.relative(presentation: .named))) · pull down to sync")
+                Text(model.isSyncing ? "Syncing with your bank…" : "Bank synced \(last.formatted(.relative(presentation: .named))) · pull down to sync")
                     .contentTransition(.opacity)
             } icon: {
                 #if os(iOS)
                 Image(systemName: "arrow.triangle.2.circlepath")
-                    .symbolEffect(.rotate, options: .repeat(.continuous), isActive: model.isLoading)
+                    .symbolEffect(.rotate, options: .repeat(.continuous), isActive: model.isSyncing)
                 #else
                 Image(systemName: "arrow.triangle.2.circlepath")
                 #endif
             }
             .font(.caption).foregroundStyle(.secondary)
-            .animation(Motion.spring, value: model.isLoading)
+            .animation(Motion.spring, value: model.isSyncing)
         }
     }
 }
@@ -109,11 +103,6 @@ struct BalanceHeader: View {
                 RollingMoney(value: total).font(.system(size: 48, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7)
                 Text("With \(Money.format(state.cash.balance)) cash: \(Money.format(total + state.cash.balance)) in total")
                     .font(.subheadline).foregroundStyle(.secondary)
-                if let owed = state.owedToYou, owed < 0 {
-                    Text("− \(Money.format(-owed)) you owe").font(.subheadline.weight(.medium)).foregroundStyle(Theme.orange)
-                } else if let owed = state.owedToYou, owed > 0 {
-                    Text("+ \(Money.format(owed)) owed to you").font(.subheadline.weight(.medium)).foregroundStyle(Theme.accent)
-                }
                 if let accounts = state.balance?.accounts, accounts.count > 1 {
                     ForEach(accounts, id: \.self) { a in
                         Text("\(a.bank ?? "Bank") ··\(a.ibanEnd ?? ""): \(Money.format(a.amount))").font(.caption).foregroundStyle(.secondary)
@@ -124,7 +113,7 @@ struct BalanceHeader: View {
                 #if os(iOS)
                 Text("Connect your bank in Settings to see your balance.").font(.subheadline).foregroundStyle(.secondary)
                 #else
-                Text("Connect your bank on your Mac to see your balance.").font(.subheadline).foregroundStyle(.secondary)
+                Text("Connect your bank to see your balance.").font(.subheadline).foregroundStyle(.secondary)
                 #endif
             }
         }
@@ -148,7 +137,6 @@ struct QuickStats: View {
     var body: some View {
         // Month-based only: bills (rent, phone…) are paid once a month, so nothing here is split into weeks.
         let bills = state.billsSpent ?? 0, billsBudget = state.billsBudget ?? 0
-        let everyday = state.everydaySpent ?? 0, everydayBudget = state.everydayBudget ?? 0
         // Income for this month starts 10 days before it, so a salary paid on the 25th counts for the month it pays for.
         let income = state.incomeForMonth ?? state.summary.income
         // Not a lazy grid: that would start the second row's animations late.
@@ -162,9 +150,10 @@ struct QuickStats: View {
                  part: state.summary.spent / max(1, income > 0 ? income : state.spendBudget))
             }
             HStack(spacing: 12) {
-            stat("Everyday left", everydayBudget - everyday, color: Theme.pink, icon: "cart.fill",
-                 sub: "groceries, food, shopping…", bad: everyday > everydayBudget && everydayBudget > 0,
-                 part: everydayBudget > 0 ? (everydayBudget - everyday) / everydayBudget : 0)
+            let kept = income - state.summary.spent
+            stat("Money in", income, color: Theme.sky, icon: "arrow.down.left",
+                 sub: income > 0 ? "\(Money.format(abs(kept), whole: true)) \(kept < 0 ? "less" : "more") than spent" : "nothing yet this month",
+                 part: income > 0 ? kept / income : 0)
             stat("Bills paid", bills, color: Theme.violet, icon: "house.fill",
                  sub: "of \(Money.format(billsBudget, whole: true)): rent, phone…", part: billsBudget > 0 ? bills / billsBudget : 0)
             }
@@ -201,7 +190,7 @@ struct ChallengesCard: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } else {
-                Text("Your first challenges appear once Sprout has a week of your transactions.")
+                Text("Your first challenges appear once Autarkic has a week of your transactions.")
                     .font(.subheadline).foregroundStyle(.secondary)
             }
         }

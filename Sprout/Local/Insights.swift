@@ -2,11 +2,14 @@ import Foundation
 
 // Weekly reports, advice, challenges and budget suggestions: plain rules on your own numbers (port of insights.py).
 
-func eur(_ v: Double) -> String {
+private let eurFormat: NumberFormatter = {      // made once: creating one is slow
     let f = NumberFormatter()
     f.locale = Locale(identifier: "en_US"); f.numberStyle = .decimal
     f.minimumFractionDigits = 2; f.maximumFractionDigits = 2
-    return (v < 0 ? "−" : "") + "€" + (f.string(from: NSNumber(value: abs(v))) ?? String(format: "%.2f", abs(v)))
+    return f
+}()
+func eur(_ v: Double) -> String {
+    (v < 0 ? "−" : "") + "€" + (eurFormat.string(from: NSNumber(value: abs(v))) ?? String(format: "%.2f", abs(v)))
 }
 
 private func round5(_ v: Double, up: Bool = false) -> Double { up ? (v / 5).rounded(.up) * 5 : (v / 5).rounded() * 5 }

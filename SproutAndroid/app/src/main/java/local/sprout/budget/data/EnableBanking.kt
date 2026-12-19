@@ -292,6 +292,7 @@ private fun Engine.moveAccount(old: String, new: String) {
     data.transactions.filter { it.accountId == old }.forEach { it.accountId = new; it.id = moved(it.id) }
     data.splits.forEach { it.txId = moved(it.txId) }
     data.storePicks.filterKeys { it.startsWith(from) }.forEach { (k, v) -> data.storePicks.remove(k); data.storePicks[moved(k)] = v }
+    data.categoryPicks.filterKeys { it.startsWith(from) }.forEach { (k, v) -> data.categoryPicks.remove(k); data.categoryPicks[moved(k)] = v }
     data.settings.unalertedTx = data.settings.unalertedTx?.map(::moved)
 }
 
@@ -386,6 +387,7 @@ suspend fun Engine.syncAll(first: Boolean = false, userPresent: Boolean = false)
                     if (!first && saved.rawName != "Card payment") data.settings.unalertedTx = data.settings.unalertedTx.orEmpty() + id
                 }
                 relinkSplits()
+                relinkPicks()
                 try {
                     try { fetchBalance(uid, psu) } catch (e: PsuHeaderError) { fetchBalance(uid, emptyMap()) }
                 } catch (e: AppError) { errors += "$bank: balance not updated (${e.message})" } catch (e: PsuHeaderError) { errors += "$bank: balance not updated" }

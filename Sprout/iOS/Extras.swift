@@ -15,6 +15,7 @@ enum SharedEngine {
         let desc = note.trimmingCharacters(in: .whitespaces).isEmpty ? "Cash" : note.trimmingCharacters(in: .whitespaces)
         await engine.add(Day.today, -abs(amount), desc, "cash", hint: desc, txId: UUID().uuidString.lowercased(), category: category)
         try await engine.commit()
+        await WidgetBridge.update(engine)       // logged with Siri: the app may not be open
         await MainActor.run { NotificationCenter.default.post(name: .sproutDataChanged, object: nil) }
     }
 }
@@ -35,9 +36,10 @@ enum Prefs {
 final class AppRouter: ObservableObject {
     static let shared = AppRouter()
     @Published var locked = Prefs.on(Prefs.faceID)
+    var opening = true                      // until you're in for the first time
+    @Published var iconMessage = false     // iOS is saying the icon changed: no need to hide your numbers for that
     @Published var quickCash = false
     @Published var recapMonth: String?
-    @Published var celebrations = 0         // confetti, for rare wins like a bill being fully paid back
 }
 
 // MARK: Notifications
@@ -55,7 +57,7 @@ enum Notifications {
         center.removePendingNotificationRequests(withIdentifiers: ["recap-monthly"])
         guard Prefs.on(Prefs.recapReminder) else { return }
         let c = UNMutableNotificationContent()
-        c.title = "Your month in Sprout"
+        c.title = "Your month in Autarkic"
         c.body = "Your recap is ready: what you spent, where it went and which budgets you kept."
         c.sound = .default
         var when = DateComponents(); when.day = 1; when.hour = 9
@@ -66,7 +68,7 @@ enum Notifications {
 
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationDelegate()
-    // Show alerts even while Sprout is open.
+    // Show alerts even while Autarkic is open.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions {
         [.banner, .list, .sound]
     }
@@ -78,7 +80,7 @@ final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     }
 }
 
-// MARK: App icon quick action ("Log cash" when you long-press Sprout)
+// MARK: App icon quick action ("Log cash" when you long-press Autarkic)
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -105,7 +107,7 @@ final class SceneDelegate: NSObject, UIWindowSceneDelegate {
 }
 
 enum QuickActions {
-    static let logCash = "local.sprout.logcash"
+    static let logCash = "local.sprout.public.logcash"
     static func handle(_ item: UIApplicationShortcutItem) {
         guard item.type == logCash else { return }
         Task { @MainActor in AppRouter.shared.quickCash = true }
@@ -114,11 +116,11 @@ enum QuickActions {
 
 // MARK: Siri and the Action Button
 
-/// "Log cash in Sprout": opens straight to the quick cash screen. Put it on the Action Button:
-/// Settings → Action Button → Shortcut → Sprout → Log cash.
+/// "Log cash in Autarkic": opens straight to the quick cash screen. Put it on the Action Button:
+/// Settings → Action Button → Shortcut → Autarkic → Log cash.
 struct OpenLogCashIntent: AppIntent {
     static var title: LocalizedStringResource = "Log cash"
-    static var description = IntentDescription("Open Sprout's quick cash screen.")
+    static var description = IntentDescription("Open Autarkic's quick cash screen.")
     static var openAppWhenRun = true
     @MainActor func perform() async throws -> some IntentResult {
         AppRouter.shared.quickCash = true
@@ -126,10 +128,10 @@ struct OpenLogCashIntent: AppIntent {
     }
 }
 
-/// "Add a cash purchase in Sprout": Siri asks how much, and it's logged without opening the app.
+/// "Add a cash purchase in Autarkic": Siri asks how much, and it's logged without opening the app.
 struct LogCashIntent: AppIntent {
     static var title: LocalizedStringResource = "Add cash purchase"
-    static var description = IntentDescription("Log a cash purchase in Sprout without opening the app.")
+    static var description = IntentDescription("Log a cash purchase in Autarkic without opening the app.")
     @Parameter(title: "Amount (€)", requestValueDialog: "How much did you pay in cash?") var amount: Double
     @Parameter(title: "What for") var note: String?
 
@@ -229,10 +231,14 @@ final class Shield: ObservableObject {
 
     func show(_ c: Cover) {
         guard c != cover else { return }
+        let opening = cover == .lock
         cover = c
         if c == .none {
             guard let w = window else { return }
-            UIView.animate(withDuration: 0.35, delay: 0, options: .curveEaseOut) { w.alpha = 0 } completion: { _ in
+            UIView.animate(withDuration: 0.35, delay: 0, options: .curveEaseOut) {
+                w.alpha = 0
+                if opening && !UIAccessibility.isReduceMotionEnabled { w.transform = CGAffineTransform(scaleX: 1.18, y: 1.18) }     // you go in through the lock
+            } completion: { _ in
                 if self.cover == .none { w.isHidden = true; self.window = nil }
             }
             return
@@ -250,6 +256,7 @@ final class Shield: ObservableObject {
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
         window?.layer.removeAllAnimations()
+        window?.transform = .identity
         window?.alpha = 1
         window?.isHidden = false
     }
@@ -261,7 +268,7 @@ struct ShieldView: View {
     @AppStorage(Appearance.key) private var appearance = Appearance.dark.rawValue
     var body: some View {
         ZStack {
-            if (shield.cover == .none ? last : shield.cover) == .lock { LockScreen() } else { PrivacyCover() }
+            if (shield.cover == .none ? last : shield.cover) == .lock { LockScreen().environment(\.colorScheme, .dark) } else { PrivacyCover().environment(\.colorScheme, .dark) }
         }
         .onChange(of: shield.cover, initial: true) { _, c in if c != .none { last = c } }
         .tint(Theme.accent)
@@ -273,8 +280,13 @@ struct ShieldView: View {
 struct PrivacyCover: View {
     var body: some View {
         ZStack {
-            Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
-            SproutLogo().frame(width: 64, height: 64)
+            // The lock screen's logo in the same place, so one turns into the other without a second logo showing.
+            Color.black.ignoresSafeArea()
+            VStack(spacing: LaunchLayout.gap) {
+                AutarkicLogo().frame(width: LaunchLayout.logo, height: LaunchLayout.logo)
+                AutarkicWordmark(height: LaunchLayout.word)
+            }
+            .offset(y: LaunchLayout.offset)
         }
     }
 }
@@ -486,7 +498,7 @@ struct SecurityAlertsSettings: View {
             Toggle("Lock with Face ID", isOn: $faceID)
             if faceID { Button(hasPasscode ? "Change passcode" : "Create passcode") { editPasscode = true } }
         } header: { Text("Security") } footer: {
-            Text("Sprout asks for Face ID when you open it, or your Sprout passcode if it doesn't recognise you. It also hides your numbers in the app switcher.")
+            Text("Autarkic asks for Face ID when you open it, or your Autarkic passcode if it doesn't recognise you. It also hides your numbers in the app switcher.")
         }
         .sheet(isPresented: $editPasscode, onDismiss: { hasPasscode = AppPasscode.isSet }) { PasscodeSheet() }
         Section {
@@ -495,7 +507,7 @@ struct SecurityAlertsSettings: View {
             Toggle("Monthly recap on the 1st", isOn: $recapReminder)
                 .onChange(of: recapReminder) { _, _ in Notifications.scheduleRecapReminder() }
         } header: { Text("Alerts") } footer: {
-            Text("Purchase alerts arrive when Sprout syncs with your bank: when you open it, pull to refresh, or when iOS gives it background time.")
+            Text("Purchase alerts arrive when Autarkic syncs with your bank: when you open it, pull to refresh, or when iOS gives it background time.")
         }
         Section {
             NavigationLink { InstantStoresGuide() } label: { Label("Instant store names", systemImage: "bolt.fill") }
@@ -507,7 +519,7 @@ struct SecurityAlertsSettings: View {
                 AppRouter.shared.recapMonth = last
             } label: { Label("See last month's recap", systemImage: "sparkles") }
         } header: { Text("Quick cash & recap") } footer: {
-            Text("Action Button: open Settings → Action Button → Shortcut → Sprout → Log cash. You can also say “Log cash in Sprout” to Siri, or long-press the Sprout icon.")
+            Text("Action Button: open Settings → Action Button → Shortcut → Autarkic → Log cash. You can also say “Log cash in Autarkic” to Siri, or long-press the Autarkic icon.")
         }
     }
 }

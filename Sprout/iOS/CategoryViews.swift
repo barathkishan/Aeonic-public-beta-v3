@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// Settings: Sprout's categories, and the ones you made yourself.
+/// Settings: Autarkic's categories, and the ones you made yourself.
 struct CategoriesView: View {
     @EnvironmentObject var model: AppModel
     @State private var editing: Category?
@@ -11,14 +11,14 @@ struct CategoriesView: View {
     private var builtIn: [Category] { (model.state?.choices ?? []).filter { $0.custom != true && ["needs", "wants"].contains($0.group) } }
 
     var body: some View {
-        List {
+        AppList {
             Section {
                 ForEach(mine) { c in
                     Button { editing = c } label: { row(c, chevron: true) }.buttonStyle(.plain)
                 }
                 Button { adding = true } label: { Label("New category", systemImage: "plus.circle.fill") }
-            } header: { Text("Yours") } footer: { Text("Your categories work like Sprout's: give them a budget, pick them for payments, and see them in Insights.") }
-            Section("Sprout's") { ForEach(builtIn) { row($0, chevron: false) } }
+            } header: { Text("Yours") } footer: { Text("Your categories work like Autarkic's: give them a budget, pick them for payments, and see where they went in Budget.") }
+            Section("Autarkic's") { ForEach(builtIn) { row($0, chevron: false) } }
         }
         .navigationTitle("Categories")
         .screenBackground()
@@ -42,15 +42,25 @@ struct CategoriesView: View {
 struct CategoryEditor: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
-    var editing: Category?
-    var onSaved: (String) -> Void = { _ in }
-    @State private var name = ""
-    @State private var group = "wants"
-    @State private var icon = "tag.fill"
-    @State private var color = "30D158"
+    let editing: Category?
+    let onSaved: (String) -> Void
+    @State private var name: String
+    @State private var group: String
+    @State private var icon: String
+    @State private var color: String
     @State private var error: String?
     @State private var busy = false
     @State private var confirm = false
+
+    /// `startGroup`: a new one starts as a need or a want, depending on where you added it.
+    init(editing: Category? = nil, startGroup: String = "wants", onSaved: @escaping (String) -> Void = { _ in }) {
+        self.editing = editing
+        self.onSaved = onSaved
+        _name = State(initialValue: editing?.label ?? "")
+        _group = State(initialValue: editing?.group ?? startGroup)
+        _icon = State(initialValue: editing?.icon ?? "tag.fill")
+        _color = State(initialValue: editing?.color ?? "30D158")
+    }
 
     static let icons = ["tag.fill", "gift.fill", "cup.and.saucer.fill", "pawprint.fill", "dumbbell.fill", "airplane", "car.fill", "bicycle",
                         "gamecontroller.fill", "book.fill", "tshirt.fill", "scissors", "sparkles", "heart.fill", "leaf.fill", "house.fill",
@@ -60,7 +70,7 @@ struct CategoryEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            AppForm {
                 Section {
                     HStack(spacing: 14) {
                         Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(Color(hex: UInt32(color, radix: 16) ?? 0))
@@ -109,11 +119,7 @@ struct CategoryEditor: View {
             }
             .confirmationDialog("Remove \(editing?.label ?? "this category")?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("Remove", role: .destructive) { remove() }
-            } message: { Text("Its payments go back to the category Sprout would give them, and its budget is removed.") }
-            .onAppear {
-                guard let e = editing, name.isEmpty else { return }
-                name = e.label; group = e.group; icon = e.icon ?? icon; color = e.color ?? color
-            }
+            } message: { Text("Its payments go back to the category Autarkic would give them, and its budget is removed.") }
         }
     }
 

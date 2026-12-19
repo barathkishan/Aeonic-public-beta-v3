@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-/// The Mac window shows the same Sprout interface as the website, served by the engine on this Mac.
+/// The Mac window shows the same Autarkic interface as the website, served by the engine on this Mac.
 /// Native pieces sit around it: the bank login opens in its own window and finishes by itself,
 /// file uploads use the Mac file picker, and links to other sites open in your browser.
 struct MacWebRoot: View {
@@ -18,12 +18,12 @@ struct MacWebRoot: View {
             switch backend.status {
             case .starting:
                 VStack(spacing: 14) {
-                    SproutLogo().frame(width: 56, height: 56)
-                    ProgressView("Starting Sprout…")
+                    AutarkicLogo().frame(width: 56, height: 56)
+                    ProgressView("Starting Autarkic…")
                 }
             case .failed(let msg):
                 VStack(spacing: 14) {
-                    SproutLogo().frame(width: 56, height: 56)
+                    AutarkicLogo().frame(width: 56, height: 56)
                     Text(msg).multilineTextAlignment(.center).frame(maxWidth: 420)
                     HStack {
                         Button("Try again") { Task { await backend.restart() } }
@@ -48,7 +48,7 @@ struct MacWebRoot: View {
     var isRunning: Bool { if case .running = backend.status { return true } else { return false } }
 }
 
-/// A bank login window opened by the page (window.open). Kept in a sheet so it stays with Sprout.
+/// A bank login window opened by the page (window.open). Kept in a sheet so it stays with Autarkic.
 final class BankPopup: Identifiable {
     let id = UUID()
     let webView: WKWebView
@@ -89,7 +89,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         (u.host == "127.0.0.1" || u.host == "localhost") && u.port == 5173
     }
 
-    // Main page: keep Sprout's own pages here; open other sites in the default browser.
+    // Main page: keep Autarkic's own pages here; open other sites in the default browser.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let u = action.request.url else { decisionHandler(.allow); return }
         if webView === self.webView {
@@ -101,7 +101,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
             }
             return
         }
-        // Bank popup: catch the return to Sprout's callback address.
+        // Bank popup: catch the return to Autarkic's callback address.
         if isCallback(u) {
             decisionHandler(.cancel)
             NotificationCenter.default.post(name: .sproutBankCallback, object: u)
@@ -110,7 +110,7 @@ final class WebController: NSObject, ObservableObject, WKNavigationDelegate, WKU
         decisionHandler(.allow)
     }
 
-    // window.open from the page (the bank login): show it in a Sprout sheet.
+    // window.open from the page (the bank login): show it in an Autarkic sheet.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         let popup = WKWebView(frame: .zero, configuration: configuration)

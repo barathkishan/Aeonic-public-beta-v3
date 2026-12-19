@@ -2,7 +2,7 @@
 import SwiftUI
 
 /// Beta: a rough estimate of German income tax for the year, and whether a tax return might pay you back.
-/// Only an estimate. Sprout never takes it off your income or spending figures.
+/// Only an estimate. Autarkic never takes it off your income or spending figures.
 struct TaxView: View {
     @AppStorage("tax.job") private var job = TaxEstimate.Job.student.rawValue
     @AppStorage("tax.gross") private var gross = ""
@@ -19,7 +19,7 @@ struct TaxView: View {
     }
 
     var body: some View {
-        Form {
+        AppForm {
             Section {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack {
@@ -67,7 +67,7 @@ struct TaxView: View {
                 if e.churchTax > 0 { row("Church tax", -e.churchTax) }
             }
             Section {
-                Text("Beta: a rough estimate for a single person without children, using the 2026 rates. It isn't tax advice, and Sprout doesn't take it off your income anywhere. Check your real tax with ELSTER or a tax adviser.")
+                Text("Beta: a rough estimate for a single person without children, using the 2026 rates. It isn't tax advice, and Autarkic doesn't take it off your income anywhere. Check your real tax with ELSTER or a tax adviser.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

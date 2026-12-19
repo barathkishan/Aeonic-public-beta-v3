@@ -32,7 +32,7 @@ extension Categorize {
     private static var tables: (all: [(id: String, label: String, group: String)], label: [String: String], group: [String: String]) {
         lock.lock(); defer { lock.unlock() }
         if let c = cache { return c }
-        // Yours go after "Other", before the ones Sprout sets itself.
+        // Yours go after "Other", before the ones Autarkic sets itself.
         let cut = (base.firstIndex { $0.id == "other" } ?? base.count - 1) + 1
         let all = Array(base[..<cut]) + customStore.map { ($0.id, $0.label, $0.group) } + Array(base[cut...])
         let c = (all, Dictionary(all.map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a }),
@@ -79,7 +79,7 @@ extension LocalEngine {
         try commit()
     }
 
-    /// Payments in it go back to the category Sprout would give them.
+    /// Payments in it go back to the category Autarkic would give them.
     func removeCategory(_ id: String) throws {
         guard data.customCategories?.contains(where: { $0.id == id }) == true else { throw bad("Only your own categories can be removed.") }
         data.customCategories?.removeAll { $0.id == id }

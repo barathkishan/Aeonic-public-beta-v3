@@ -22,11 +22,11 @@ struct CashView: View {
                 if let c = cash, c.unlogged30d >= 5 { unloggedHint(c.unlogged30d).appear(2) }
                 historyCard.appear(3)
             }
-            .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+            .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
         }
-        .navigationTitle("Cash")
+        .tabTitle("Cash")
         .screenBackground()
-        .refreshable { await model.refresh(); await load() }
+        .logoRefresh { await model.refresh(); await load() }
         .task(id: model.lastUpdated) { await load() }
         .sheet(item: $sheet) { s in
             switch s {
@@ -130,7 +130,7 @@ struct CashView: View {
                                 }
                             }
                             .swipeToDelete(enabled: t.source == "cash") { Task { await delete(t) } }
-                        if t.id != history.last?.id { Divider().padding(.leading, 46) }
+                        if t.id != history.last?.id { Divider().padding(.leading, 48) }
                     }
                 }
             }
@@ -157,11 +157,15 @@ struct CashRow: View {
     var atm: Bool { t.category == "cashout" }
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: atm ? "building.columns.fill" : (t.amount > 0 ? "plus" : "banknote"))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(atm ? Theme.sky : (t.amount > 0 ? Theme.accent : Theme.orange))
-                .frame(width: 34, height: 34)
-                .background((atm ? Theme.sky : (t.amount > 0 ? Theme.accent : Theme.orange)).opacity(0.15), in: Circle())
+            // The shop's logo, or the bank's for an ATM, as in Transactions.
+            if (atm || t.amount > 0) && StoreLogos.image(store: t.merchant, raw: t.rawName) == nil {
+                Image(systemName: atm ? "building.columns.fill" : "plus")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(atm ? Theme.sky : Theme.accent)
+                    .frame(width: 36, height: 36)
+                    .background((atm ? Theme.sky : Theme.accent).opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            } else {
+                StoreMark(store: t.merchant, raw: t.rawName, category: t.category, size: 36)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(atm ? "ATM withdrawal" : t.merchant).font(.subheadline.weight(.medium)).lineLimit(1)
                 Text("\(Dates.short(t.date)) · \(atm ? "into your wallet" : label)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -259,7 +263,7 @@ struct CountCashSheet: View {
         NavigationStack {
             VStack(spacing: 20) {
                 BigAmount(amount: amount, caption: "I have")
-                Text("Sprout thinks you have \(Money.format(current)). Count your notes and coins and enter the real amount: the wallet matches it from now on.")
+                Text("Autarkic thinks you have \(Money.format(current)). Count your notes and coins and enter the real amount: the wallet matches it from now on.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 if let v = value, abs(v - current) >= 0.01 {
                     let diff = v - current

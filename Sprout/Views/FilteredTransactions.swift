@@ -89,10 +89,13 @@ struct FilteredTransactions: View {
 struct DayList: View {
     let items: [Transaction]
     let zoom: Namespace.ID
+    var fresh: [String: Color] = [:]        // just arrived or just changed: lit up for a moment
     var firstIndex = 1              // where these cards come in the screen's entrance animation
     let onTap: (Transaction) -> Void
 
     private static func title(_ day: String) -> String {
+        if day == AppModel.dayString(Date()) { return "Today" }
+        if day == AppModel.dayString(Calendar.current.date(byAdding: .day, value: -1, to: Date())!) { return "Yesterday" }
         let year = String(day.prefix(4))
         return Dates.long(day) + (year == AppModel.monthString(Date()).prefix(4) ? "" : " \(year)")
     }
@@ -102,19 +105,35 @@ struct DayList: View {
         ForEach(Array(days.enumerated()), id: \.element.key) { i, group in
             let txs = group.value
             VStack(alignment: .leading, spacing: 0) {
-                Text(Self.title(group.key)).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).padding(.bottom, 6)
+                HStack {
+                    Text(Self.title(group.key))
+                    Spacer()
+                    let out = txs.filter { $0.amount < 0 }.reduce(0) { $0 - $1.amount }
+                    if out > 0 && txs.count > 1 { Text(Money.format(out)).monospacedDigit().fontWeight(.regular) }       // the day's total
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal, 10).padding(.bottom, 4)
                 VStack(spacing: 0) {
                     ForEach(Array(txs.enumerated()), id: \.element.id) { n, t in
                         Button { onTap(t) } label: { TxLine(t: t) }.buttonStyle(.press)
+                            .background((fresh[t.id] ?? .clear).opacity(0.2), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                             .zoomSource(t.id, in: zoom)
-                        if n < txs.count - 1 { Divider().padding(.leading, 62) }
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                        if n < txs.count - 1 { Divider().padding(.leading, 64).padding(.trailing, 10) }
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
+                .clipped()
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
-            .appear(i < 8 ? i + firstIndex : 0)
+            .modifier(FirstFewAppear(index: i, first: firstIndex))
             .scrollFade()
         }
+    }
+}
+
+/// Only the days you see first rise in. The rest are built while you scroll, where an animation would just be in the way.
+private struct FirstFewAppear: ViewModifier {
+    let index: Int, first: Int
+    func body(content: Content) -> some View {
+        if index < 3 { content.appear(index + first) } else { content }
     }
 }

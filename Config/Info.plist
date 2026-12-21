@@ -7,7 +7,7 @@
 	<string>group.$(APP_ID)</string>
 	<!-- iPhone: Face ID lock. -->
 	<key>NSFaceIDUsageDescription</key>
-	<string>Autarkic uses Face ID to keep your budget and bank details private.</string>
+	<string>Aeonic uses Face ID to keep your budget and bank details private.</string>
 	<!-- iPhone: background refresh pulls new bank transactions about every 6 hours. -->
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>

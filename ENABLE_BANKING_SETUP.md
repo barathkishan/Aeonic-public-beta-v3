@@ -1,11 +1,11 @@
-# Connect your bank to Autarkic with Enable Banking
+# Connect your bank to Aeonic with Enable Banking
 
-Autarkic reads your balance and payments through **Enable Banking**, a service that connects apps to European banks.
+Aeonic reads your balance and payments through **Enable Banking**, a service that connects apps to European banks.
 Each person sets up their own access once. It takes about 10 minutes.
 
-- You log in on your bank's own page. Autarkic never sees your bank password.
-- Autarkic only asks to **read** your accounts. It can't move money.
-- Your key stays on your own phone (the iPhone Keychain). Nothing is sent to the Autarkic developer.
+- You log in on your bank's own page. Aeonic never sees your bank password.
+- Aeonic only asks to **read** your accounts. It can't move money.
+- Your key stays on your own phone (the iPhone Keychain). Nothing is sent to the Aeonic developer.
 
 ---
 
@@ -40,25 +40,25 @@ Your new application says **Inactive**. Linking your own account switches it on.
 
 1. Next to your application, choose **Activate by linking accounts**.
 2. Pick your bank and log in as you normally do.
-3. Select **every account you want to see in Autarkic**, and confirm. Accounts you don't link here can't be read later.
+3. Select **every account you want to see in Aeonic**, and confirm. Accounts you don't link here can't be read later.
 4. Check that the application now says **Active**.
 
-## 4. Add your key to Autarkic
+## 4. Add your key to Aeonic
 
 1. Save the `.pem` file to the **Files** app (AirDrop it to yourself, or use iCloud Drive).
-2. Open Autarkic. On the Welcome screen tap **Link my bank**, or later go to **Settings → Bank → Set up bank access**.
+2. Open Aeonic. On the Welcome screen tap **Link my bank**, or later go to **Settings → Bank → Set up bank access**.
 3. Tap **Choose the .pem key file** and pick the file. The **Application ID** fills in from its name; if not, paste it.
-4. Tap **Check and save**. Autarkic checks the key with Enable Banking. Once the list of banks opens, you can delete the `.pem` file from Files.
+4. Tap **Check and save**. Aeonic checks the key with Enable Banking. Once the list of banks opens, you can delete the `.pem` file from Files.
 
 
-## 5. Connect your bank in Autarkic
+## 5. Connect your bank in Aeonic
 
 1. On first setup the list of banks opens by itself. Later, go to **Settings → Connect a bank**.
-2. Choose your country and bank and log in once more. The first login told Enable Banking the account is yours. This one lets Autarkic read it.
-3. The bank's page closes by itself and Autarkic loads your transactions.
+2. Choose your country and bank and log in once more. The first login told Enable Banking the account is yours. This one lets Aeonic read it.
+3. The bank's page closes by itself and Aeonic loads your transactions.
 
-Access lasts up to **180 days** (some banks allow less). When it runs out, Autarkic tells you to connect again.
-Banks only allow a few automatic updates a day, so Autarkic syncs at most every 6 hours.
+Access lasts up to **180 days** (some banks allow less). When it runs out, Aeonic tells you to connect again.
+Banks only allow a few automatic updates a day, so Aeonic syncs at most every 6 hours.
 
 ---
 
@@ -76,4 +76,4 @@ Banks only allow a few automatic updates a day, so Autarkic syncs at most every 
 ## Keep it private
 
 - Never commit or share your `.pem` file. It is your key.
-- To stop Autarkic's access, swipe left on the account in **Settings → Bank** and tap **Disconnect**, or remove the application in the Enable Banking Control Panel.
+- To stop Aeonic's access, swipe left on the account in **Settings → Bank** and tap **Disconnect**, or remove the application in the Enable Banking Control Panel.

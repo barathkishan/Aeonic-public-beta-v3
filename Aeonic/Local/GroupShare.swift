@@ -92,14 +92,12 @@ struct GroupLock {
     }
 }
 
-/// The place online that passes locked groups from phone to phone. This version comes without one, so groups stay on
-/// this iPhone and the app hides everything about inviting.
+/// The place online that passes locked groups from phone to phone. Everyone with the public beta can use it, within limits.
+/// To use your own, change the address here.
 struct GroupServer: Codable {
     var url: String
-    var key: String                 // lets Aeonic, and nothing else, put a new group there
 
-    nonisolated(unsafe) static var current: GroupServer? = Bundle.main.url(forResource: "groups", withExtension: "json")
-        .flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(GroupServer.self, from: $0) }
+    nonisolated(unsafe) static var current: GroupServer? = GroupServer(url: "https://aeonic-groups.aeonic-groups.workers.dev")
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 20
@@ -118,7 +116,6 @@ struct GroupServer: Codable {
         guard let u = c?.url else { throw APIError(message: "Sharing isn't set up.") }
         var r = URLRequest(url: u); r.httpMethod = method
         if let body { r.httpBody = try JSONEncoder().encode(body); r.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        if method == "DELETE" || body?.rev == nil && body != nil { r.setValue(key, forHTTPHeaderField: "X-Aeonic-Key") }
         do {
             let (d, resp) = try await Self.session.data(for: r)
             return ((resp as? HTTPURLResponse)?.statusCode ?? 0, try? JSONDecoder().decode(Box.self, from: d))
@@ -139,12 +136,19 @@ struct GroupServer: Codable {
     func put(_ id: String, rev: String?, box: String) async throws -> String? {
         let (code, b) = try await call("PUT", id, body: Box(rev: rev, box: box))
         if code == 409 { return nil }
+        if code == 429 { throw APIError(message: rev == nil ? "Too many new groups are being shared right now. Try again in a minute or tomorrow." : "Shared groups are busy. Everything is still on your iPhone, and Aeonic tries again later.") }
         guard code == 200, let r = b?.rev else { throw failed(code) }
         return r
     }
+    /// Only works with the group's newest version, so it's looked up first.
     func delete(_ id: String) async throws {
-        let (code, _) = try await call("DELETE", id)
-        guard code == 200 || code == 404 else { throw failed(code) }
+        for _ in 0..<5 {
+            guard case .new(let rev, _) = try await get(id, rev: nil) else { return }
+            let (code, _) = try await call("DELETE", id, rev: rev)
+            if code == 200 || code == 404 { return }
+            guard code == 409 else { throw failed(code) }
+        }
+        throw APIError(message: "Shared groups are busy. Try again in a moment.")
     }
 }
 

@@ -204,6 +204,8 @@ struct RootView: View {
                 if splash { SplashView { endSplash() }.transition(.asymmetric(insertion: .identity, removal: .opacity)).zIndex(1).onAppear { SystemTint.apply() } }
             }
             .task { try? await Task.sleep(for: .seconds(4)); endSplash() }
+            // An invite opened before you're set up waits until you are.
+            .onOpenURL { if $0.scheme == "aeonic", $0.host() == "join" { router.invite = .init(link: $0.absoluteString) } }
         } else {
             ZStack {
             Theme.bg.ignoresSafeArea()

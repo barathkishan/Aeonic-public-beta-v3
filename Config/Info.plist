@@ -5,6 +5,18 @@
 	<!-- Shared by the app and its widgets. Follows APP_ID in the build settings. -->
 	<key>AppGroup</key>
 	<string>group.$(APP_ID)</string>
+	<!-- Links to a friend's group: aeonic://join#... -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(APP_ID).join</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>aeonic</string>
+			</array>
+		</dict>
+	</array>
 	<!-- iPhone: Face ID lock. -->
 	<key>NSFaceIDUsageDescription</key>
 	<string>Aeonic uses Face ID to keep your budget and bank details private.</string>

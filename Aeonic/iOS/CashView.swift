@@ -8,6 +8,7 @@ struct CashView: View {
     @ObservedObject private var router = AppRouter.shared
     @State private var history: [Transaction] = []
     @State private var sheet: CashSheet?
+    @State private var editing: Transaction?
 
     enum CashSheet: String, Identifiable { case got, count; var id: String { rawValue } }
 
@@ -28,6 +29,7 @@ struct CashView: View {
         .screenBackground()
         .logoRefresh { await model.refresh(); await load() }
         .task(id: model.lastUpdated) { await load() }
+        .sheet(item: $editing) { t in CategorizeSheet(t: t) { await load() } }
         .sheet(item: $sheet) { s in
             switch s {
             case .got: CashInSheet()
@@ -123,7 +125,10 @@ struct CashView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(history) { t in
-                        CashRow(t: t, label: t.source == "group" ? "settled in \(t.splitGroup ?? "")" : model.state?.label(for: t.category) ?? t.category)
+                        Button { editing = t } label: {
+                            CashRow(t: t, label: t.source == "group" ? "settled in \(t.splitGroup ?? "")" : (model.state?.label(for: t.category) ?? t.category) + (t.splitGroup.map { ", split in \($0)" } ?? ""))
+                        }
+                            .buttonStyle(.press).allowsHitTesting(t.source != "group")
                             .contextMenu {
                                 if t.source == "cash" {
                                     Button(role: .destructive) { Task { await delete(t) } } label: { Label("Delete", systemImage: "trash") }

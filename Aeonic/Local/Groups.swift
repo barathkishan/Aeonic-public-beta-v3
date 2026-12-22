@@ -346,6 +346,7 @@ extension LocalEngine {
     func linkGroupBills() {
         guard (data.groups ?? []).contains(where: { $0.share != nil && $0.gone != true }) else { return }
         let bank = data.transactions.filter { ["enablebanking", "csv"].contains($0.source) && !$0.pending }
+        let mine = bank + data.transactions.filter { $0.source == "cash" }          // a bill can be cash you logged already
         var taken = Set((data.splits ?? []).map(\.txId) + (data.groups ?? []).flatMap { $0.payments.compactMap(\.txId) })
         func near(_ a: String, _ b: String, _ before: Int, _ after: Int) -> Bool { a >= Day.add(b, days: -before) && a <= Day.add(b, days: after) }
         func words(_ s: String) -> Set<String> {
@@ -354,12 +355,9 @@ extension LocalEngine {
         for gi in data.groups!.indices where data.groups![gi].share != nil && data.groups![gi].gone != true {
             let g = data.groups![gi]
             for (ei, e) in g.expenses.enumerated() where e.payer == g.me && e.splitId == nil && r2(e.total - (e.shares[g.me] ?? 0)) > 0 {
-                let hits = bank.filter { t in !taken.contains(t.id) && abs(t.amount + e.total) < 0.005 && near(t.date, e.date, 1, 5) }
+                let hits = mine.filter { t in !taken.contains(t.id) && abs(t.amount + e.total) < 0.005 && near(t.date, e.date, 1, 5) }
                 guard hits.count == 1, let t = allTx().first(where: { $0.id == hits[0].id }), t.people == nil, ["needs", "wants"].contains(Categorize.group[t.category] ?? "") else { continue }
-                let sid = newId()
-                data.splits = (data.splits ?? []) + [BillSplit(id: sid, txId: t.id, merchant: t.merchant, category: t.category, date: t.date, total: e.total, people: max(2, e.shares.count),
-                                                              owed: r2(e.total - (e.shares[g.me] ?? 0)), with: g.name, createdAt: Day.nowStamp(), group: g.id)]
-                data.groups![gi].expenses[ei].splitId = sid
+                tie(gi, ei, to: t)
                 taken.insert(t.id)
             }
             for (pi, p) in g.payments.enumerated() where p.txId == nil && !p.cash && (p.from == g.me || p.to == g.me) {
@@ -373,6 +371,28 @@ extension LocalEngine {
                 taken.insert(hits[0].id)
             }
         }
+    }
+
+    /// This bill is that payment of yours: only your part counts as your spending.
+    private func tie(_ gi: Int, _ ei: Int, to t: Tx) {
+        let g = data.groups![gi], e = g.expenses[ei], sid = newId()
+        data.splits = (data.splits ?? []) + [BillSplit(id: sid, txId: t.id, merchant: t.merchant, category: t.category, date: t.date, total: e.total, people: max(2, e.shares.count),
+                                                      owed: r2(e.total - (e.shares[g.me] ?? 0)), with: g.name, createdAt: Day.nowStamp(), group: g.id)]
+        data.groups![gi].expenses[ei].splitId = sid
+    }
+
+    /// A friend added something you paid, and you paid it in cash: it leaves your wallet.
+    func paidInCash(_ groupId: String, _ id: String) throws {
+        let gi = try group(groupId), g = data.groups![gi]
+        guard let ei = g.expenses.firstIndex(where: { $0.id == id }) else { throw bad("That bill is gone.") }
+        let e = g.expenses[ei]
+        guard e.payer == g.me, e.splitId == nil, r2(e.total - (e.shares[g.me] ?? 0)) > 0 else { throw bad("This bill already belongs to a payment.") }
+        let tx = newId()
+        add(min(e.date, Day.today), -e.total, e.title, "cash", hint: e.title, txId: tx, category: e.category)
+        if data.transactions.last?.merchant != e.title { data.storePicks = (data.storePicks ?? [:]).merging([tx: e.title]) { _, b in b } }
+        guard let t = allTx().first(where: { $0.id == tx }) else { throw bad("That didn't work. Try again.") }
+        tie(gi, ei, to: t)
+        try commit()
     }
 
     // MARK: For the screens

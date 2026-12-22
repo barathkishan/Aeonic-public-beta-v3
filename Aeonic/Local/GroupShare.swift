@@ -241,7 +241,7 @@ extension LocalEngine {
                 e.txId = tx
             } else if let t = old?.txId { dropPart(t) }
             data.groups![gi].expenses.append(e)
-let part = payer != me && mine > 0 ? ", your part is \(euro(mine))" : ""
+            let part = payer == me ? ", paid by you" : mine > 0 ? ", your part is \(euro(mine))" : ""
             if let old { if old.total != e.total || old.shares[me] != e.shares[me] { news.append("\(e.title) changed in \(group): \(euro(e.total))\(part)") } }
             else { say(r.b, " added \(e.title) in \(group): \(euro(e.total))\(part)") }
         }

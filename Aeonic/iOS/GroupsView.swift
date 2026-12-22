@@ -340,7 +340,7 @@ struct GroupPage: View {
                 StoreMark(store: b.title, raw: b.rawName, category: b.category, size: 40)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(b.title).font(.body.weight(.medium)).lineLimit(1)
-                    Text("\(g.name(b.payer)) paid \(Money.format(b.total)), \(Dates.short(b.date))").font(.caption).foregroundStyle(.secondary).lineLimit(3).multilineTextAlignment(.leading)
+                    Text("\(g.name(b.payer)) paid \(Money.format(b.total)), \(Dates.short(b.date))\(b.payer == g.me && b.txId == nil && b.effect > 0.004 ? ". Cash? Tap here" : "")").font(.caption).foregroundStyle(.secondary).lineLimit(3).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 8)
                 if abs(b.effect) < 0.005 { Text("Not you").font(.subheadline).foregroundStyle(.secondary) } else { amount(b.effect, sign: true) }
@@ -441,6 +441,8 @@ struct BillForm: View {
     @State private var saving = false
 
     private var value: Double { Double(total.replacingOccurrences(of: ",", with: ".")) ?? 0 }
+    /// You paid, but none of your payments belongs to it yet.
+    private var waiting: Bool { bill.map { $0.payer == group.me && $0.txId == nil && $0.effect > 0.004 } ?? false }
     private var people: [GroupPerson] { group.members.filter { !$0.gone || draft.on.contains($0.id) } }
     private var valid: Bool { !title.isEmpty && !category.isEmpty && value > 0 && abs(draft.missing(value, people)) < 0.005 && !draft.parts(value, people).isEmpty }
 
@@ -462,7 +464,10 @@ struct BillForm: View {
                 ShareRows(people: people, total: value, draft: $draft)
                 Section {} footer: {
                     if let error { Text(error).foregroundStyle(Theme.bad) }
-                    else { Text(payer == group.me && bill != nil ? "When this payment shows up in your bank, Aeonic connects the two." : friendPaid ? "Your part counts as your spending." : "The full amount leaves your wallet. Only your part counts as your spending.") }
+                    else { Text(payer == group.me && bill != nil ? "When this payment shows up in your bank, Aeonic connects the two. Paid in cash? Tap below, and it leaves your wallet." : friendPaid ? "Your part counts as your spending." : "The full amount leaves your wallet. Only your part counts as your spending.") }
+                }
+                if let bill, waiting {
+                    Section { Button { send(["action": "paid_cash", "expense": bill.id], "\(Money.format(bill.total)) taken from your wallet") } label: { Label("I paid this in cash", systemImage: "banknote") } }
                 }
                 if let bill {
                     Section { Button("Remove from group", role: .destructive) { send(["action": "remove_expense", "expense": bill.id], "\(bill.title) removed") } }

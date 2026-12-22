@@ -114,6 +114,7 @@ extension LocalEngine {
             case "expense":
                 try saveGroupExpense(id, id: b["expense"] as? String, title: (b["title"] as? String) ?? "", category: (b["category"] as? String) ?? "",
                                      total: (b["total"] as? Double) ?? 0, date: day, payer: (b["payer"] as? String) ?? "", weights: w, amounts: a)
+            case "paid_cash": try paidInCash(id, (b["expense"] as? String) ?? "")
             case "remove_expense": try removeGroupExpense(id, (b["expense"] as? String) ?? "")
             case "settle":
                 try settleGroup(id, from: (b["from"] as? String) ?? "", to: (b["to"] as? String) ?? "", amount: (b["amount"] as? Double) ?? 0, date: day,

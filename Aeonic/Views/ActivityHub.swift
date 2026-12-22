@@ -391,7 +391,7 @@ struct CategorizeSheet: View {
                 #if os(iOS)
                 if t.splitPeople != nil || (t.amount < 0 && t.source != "friend" && ["needs", "wants"].contains(group)) {
                     Section {
-                        NavigationLink { SplitEditor(t: t) { dismiss() }.onAppear { height = .large } } label: {
+                        NavigationLink { SplitEditor(t: t) { dismiss() }.task { try? await Task.sleep(for: .milliseconds(450)); height = .large } } label: {
                             Label(t.splitGroup.map { "Split in \($0)" } ?? t.splitPeople.map { "Split by \($0) people" } ?? "Split with friends", systemImage: "person.2.fill")
                         }
                     }

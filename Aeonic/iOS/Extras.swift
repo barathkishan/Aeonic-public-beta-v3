@@ -53,7 +53,10 @@ final class AppRouter: ObservableObject {
         tab = .groups
         guard group != id else { return }
         group = nil
-        Task { @MainActor in try? await Task.sleep(for: .milliseconds(450)); if tab == .groups { group = id } }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(450))
+            if tab == .groups { group = id }
+        }
     }
     struct Invite: Identifiable { let link: String; var id: String { link } }
 }
@@ -513,30 +516,14 @@ struct SecurityAlertsSettings: View {
         Section {
             Toggle("Lock with Face ID", isOn: $faceID)
             if faceID { Button(hasPasscode ? "Change passcode" : "Create passcode") { editPasscode = true } }
-        } header: { Text("Security") } footer: {
-            Text("Aeonic asks for Face ID when you open it, or your Aeonic passcode if it doesn't recognise you. It also hides your numbers in the app switcher.")
-        }
-        .sheet(isPresented: $editPasscode, onDismiss: { hasPasscode = AppPasscode.isSet }) { PasscodeSheet() }
-        Section {
-            Toggle("New purchases", isOn: $purchases)
+            Toggle("Alert for new purchases", isOn: $purchases)
             Toggle("Budget warnings (80% and 100%)", isOn: $budgetWarn)
             Toggle("Monthly recap on the 1st", isOn: $recapReminder)
                 .onChange(of: recapReminder) { _, _ in Notifications.scheduleRecapReminder() }
-        } header: { Text("Alerts") } footer: {
-            Text("Purchase alerts arrive when Aeonic syncs with your bank: when you open it, pull to refresh, or when iOS gives it background time.")
+        } header: { Text("Security and alerts") } footer: {
+            Text("The lock also hides your numbers in the app switcher. Your passcode works when Face ID doesn't recognise you. Purchase alerts arrive whenever Aeonic syncs with your bank.")
         }
-        Section {
-            NavigationLink { InstantStoresGuide() } label: { Label("Instant store names", systemImage: "bolt.fill") }
-        } footer: { Text("See the store the moment you pay with Apple Pay, instead of days later.") }
-        Section {
-            Button { AppRouter.shared.quickCash = true } label: { Label("Log cash now", systemImage: "banknote") }
-            Button {
-                let last = AppModel.monthString(Calendar.current.date(byAdding: .month, value: -1, to: Date())!)
-                AppRouter.shared.recapMonth = last
-            } label: { Label("See last month's recap", systemImage: "sparkles") }
-        } header: { Text("Quick cash & recap") } footer: {
-            Text("Action Button: open Settings → Action Button → Shortcut → Aeonic → Log cash. You can also say “Log cash in Aeonic” to Siri, or long-press the Aeonic icon.")
-        }
+        .sheet(isPresented: $editPasscode, onDismiss: { hasPasscode = AppPasscode.isSet }) { PasscodeSheet() }
     }
 }
 #endif

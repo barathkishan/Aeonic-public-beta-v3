@@ -124,9 +124,10 @@ enum Appearance: String, CaseIterable, Identifiable {
 }
 
 extension View {
-    /// Every screen sits on the app's background (lists and forms included).
-    func screenBackground() -> some View {
-        self.scrollContentBackground(.hidden).background(Theme.bg.ignoresSafeArea())
+    /// Every screen sits on the app's background (lists and forms included), and its last row scrolls clear of the floating
+    /// tab bar. The room is on top of the safe area, so it also fits where there's no tab bar.
+    func screenBackground(room: CGFloat = 24) -> some View {
+        self.scrollContentBackground(.hidden).safeAreaPadding(.bottom, room).background(Theme.bg.ignoresSafeArea())
     }
 }
 

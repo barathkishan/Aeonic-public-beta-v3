@@ -15,6 +15,8 @@ No bank in Europe, or just looking around? On the first screen choose **Import a
 - **Trends and comparisons:** how your spending changes from month to month, and category by category.
 - **Groups:** split bills with flatmates or on a trip, see who owes what, and note repayments. You start without any groups,
   and Aeonic never picks one for you.
+- **Paid in cash or with PayPal:** put a cash payment in a group, or pay a friend back with their PayPal.Me name.
+- **Shop names:** payments through companies like Adyen or SumUp show the shop itself.
 - **Animations:** always, once or never, in Settings.
 
 ## Share a group with friends

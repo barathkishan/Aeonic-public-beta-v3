@@ -160,7 +160,7 @@ actor LocalEngine {
     func summarize(_ start: String, _ end: String) -> Summary {
         let rows = listTx(start, end)
         var s = Summary()
-        var stores: [String: (merchant: String, category: String, total: Double, count: Int, largest: Double, order: Int)] = [:]
+        var stores: [String: (merchant: String, category: String, total: Double, count: Int, largest: Double, order: Int, raw: String)] = [:]
         for t in rows {
             let c = t.category
             if c == "income" { s.income += t.amount; continue }
@@ -172,7 +172,7 @@ actor LocalEngine {
             s.byCat[c, default: 0] += out
             if c == "savings" { s.saved += out; continue }
             s.spent += out
-            var st = stores[t.merchant] ?? (t.merchant, c, 0, 0, 0, stores.count)
+            var st = stores[t.merchant] ?? (t.merchant, c, 0, 0, 0, stores.count, t.rawName)      // the newest one's text, for the logo
             st.total += out
             st.count += out > 0 ? 1 : 0
             st.largest = max(st.largest, out)
@@ -181,7 +181,7 @@ actor LocalEngine {
         let spent = s.spent
         s.stores = stores.values.sorted { $0.total != $1.total ? $0.total > $1.total : $0.order < $1.order }.map { st in
             let total = r2(st.total)
-            return ["merchant": st.merchant, "category": st.category, "total": total, "count": st.count, "largest": r2(st.largest),
+            return ["merchant": st.merchant, "raw": st.raw, "category": st.category, "total": total, "count": st.count, "largest": r2(st.largest),
                     "avg": st.count > 0 ? r2(total / Double(st.count)) : 0, "share": spent > 0 ? (total / spent * 10000).rounded() / 10000 : 0]
         }
         s.count = rows.count

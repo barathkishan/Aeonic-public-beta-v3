@@ -17,7 +17,15 @@ No bank in Europe, or just looking around? On the first screen choose **Import a
   and Aeonic never picks one for you.
 - **Animations:** always, once or never, in Settings.
 
-In this version groups stay on your own iPhone. Inviting friends with a link needs a private server, so it isn't included.
+## Share a group with friends
+1. In **Groups**, make a group and open it. Tap **Invite friends**, then **Make the link**, and send it.
+2. Friends with Aeonic open the link and tap **I have Aeonic**, or go to **Groups → Join with a link**. Friends without it can use the
+   web page: no app, no account.
+3. Tap any payment in **Transactions**, then **Split with friends**, and choose the group. Everyone sees the store, category, date,
+   amount and their part. It arrives by itself, and their part counts as their own spending.
+
+This keeps track of who owes what. It doesn't move any money: pay each other back as usual, then note it in the group.
+Whoever has the link can see and change that group, so only send it to people in it.
 
 ## Put it on your iPhone
 You need a Mac with Xcode, and an iPhone (or the Simulator) with iOS 26 or later.
@@ -35,8 +43,10 @@ Optional Google backup: Settings → **Set up Google sign-in** lists the steps.
 
 ## Your privacy
 - Your bank key is kept in the iPhone's Keychain. Your payments are kept in the app, on your iPhone.
-- Aeonic has no server of its own. It talks to Enable Banking, and to an online AI or your own Google project only if you set
-  that up yourself.
+- Your bank data never goes to a server of ours. Aeonic talks to Enable Banking, and to an online AI or your own Google project
+  only if you set that up yourself.
+- Groups you share go through a small server, encrypted on your iPhone first. Only the link opens them, so the server can't read
+  names, bills or amounts. Groups you don't share stay on your iPhone.
 - Never share or commit your `.pem` file or a backup: they hold your key or your data.
 
 ## The old names

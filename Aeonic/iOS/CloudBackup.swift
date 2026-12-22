@@ -131,7 +131,6 @@ final class CloudBackup: ObservableObject {
 /// Settings section: where the backup goes, when it last happened, and restoring.
 struct CloudBackupSection: View {
     @EnvironmentObject var model: AppModel
-    let export: () -> Void          // a copy you keep somewhere yourself
     @ObservedObject private var backup = CloudBackup.shared
     @State private var choosingFolder = false
     @State private var choosingFile = false
@@ -161,8 +160,7 @@ struct CloudBackupSection: View {
                 } label: { Label("Back up to iCloud Drive", systemImage: "icloud.and.arrow.up") }
             }
             Button { choosingFile = true } label: { Label("Restore from a backup", systemImage: "icloud.and.arrow.down") }
-            Button(action: export) { Label("Export a backup", systemImage: "square.and.arrow.up") }
-        } header: { Text("Backup") } footer: {
+        } header: { Text("iCloud Drive backup") } footer: {
             Text(backup.error ?? "Choose a folder in iCloud Drive and Aeonic saves an encrypted copy there every time you leave the app. On a new iPhone, restore it here with your backup password. Your bank access key isn't in the backup: set up bank access again after restoring.")
         }
         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { r in

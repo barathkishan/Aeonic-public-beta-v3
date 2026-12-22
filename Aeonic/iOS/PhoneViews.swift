@@ -78,10 +78,11 @@ struct WelcomeView: View {
 
 struct PhoneSettingsView: View {
     @EnvironmentObject var model: AppModel
-    @ObservedObject private var google = GoogleSync.shared
+    @State private var cash = ""
     @State private var importingCSV = false
     @State private var backupURL: URL?
     @State private var confirmErase = false
+    @AppStorage(CalmAnimations.key) private var animations = CalmAnimations.standard.rawValue
     @State private var drawn = Palette.current.palette.id
     @State private var redraw = 0       // a new scheme: draw this page again once you're back on it
     @AppStorage(Palette.key, store: Palette.store) private var palette = ""
@@ -90,7 +91,20 @@ struct PhoneSettingsView: View {
         AppForm {
             AppearancePicker { if drawn != palette { drawn = palette; redraw += 1 } }
             Section {
+                Picker("Animations", selection: $animations) {
+                    ForEach(CalmAnimations.Mode.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+            } header: { Text("Animations") } footer: {
+                switch CalmAnimations.Mode(rawValue: animations) ?? .once {
+                case .always: Text("Numbers count up and charts grow every time you open a screen.")
+                case .once: Text("Numbers count up and charts grow the first time you see a screen each time you open Aeonic. After that they're simply there.")
+                case .never: Text("Everything is there straight away, without any movement.")
+                }
+            }
+            Section {
                 NavigationLink { CategoriesView() } label: { Label("Categories", systemImage: "square.grid.2x2.fill") }
+                NavigationLink { AskSettingsView() } label: { Label("Ask Aeonic", systemImage: "sparkles") }
                 NavigationLink { TaxView() } label: {
                     HStack {
                         Label("Tax estimate", systemImage: "percent")
@@ -98,7 +112,15 @@ struct PhoneSettingsView: View {
                             .foregroundStyle(Theme.accent).background(Theme.accent.opacity(0.16), in: Capsule())
                     }
                 }
-            } header: { Text("Categories and tax") } footer: { Text("Make your own categories, with your own name, icon and colour. The tax estimate is a rough guide while it's in beta, and it's never taken off your income in Aeonic.") }
+            } footer: { Text("Make your own categories, with your own name, icon and colour. The tax estimate is a rough guide while it's in beta, and it's never taken off your income in Aeonic.") }
+            Section("Cash") {
+                HStack {
+                    TextField("Cash in my wallet right now (€)", text: $cash).keyboardType(.decimalPad)
+                    Button("Set") {
+                        if let v = Double(cash.replacingOccurrences(of: ",", with: ".")) { cash = ""; Task { await model.setCashOnHand(v) } }
+                    }
+                }
+            }
             SecurityAlertsSettings()
             Section {
                 ForEach(model.state?.ebAccounts ?? []) { a in
@@ -128,18 +150,19 @@ struct PhoneSettingsView: View {
                 } else {
                     NavigationLink("Set up bank access") { EnableBankingGuide() }
                 }
-                NavigationLink("Instant store names") { InstantStoresGuide() }
-                Button("Import a bank or Wise CSV") { importingCSV = true }
             } header: { Text("Bank") } footer: {
-                Text("Aeonic syncs when you open it and when iOS gives it background time, at most every 6 hours. Banks allow only a few automatic updates a day. Instant store names show the store the moment you pay with Apple Pay.")
+                Text("Aeonic syncs when you open it and when iOS gives it background time, at most every 6 hours. Banks allow only a few automatic updates a day.")
             }
-            CloudBackupSection { Task { backupURL = await model.backupFile() } }
-            // Sync through your own Google project isn't offered any more. If you're signed in, your copy there stays within reach.
-            if google.signedIn { GoogleAccountSection() }
+            Section("Import") {
+                Button("Import a bank or Wise CSV") { importingCSV = true }
+            }
+            GoogleAccountSection()
+            CloudBackupSection()
             Section {
+                Button("Export a backup") { Task { backupURL = await model.backupFile() } }
                 Button("Erase everything on this iPhone", role: .destructive) { confirmErase = true }
             } header: { Text("Your data") } footer: {
-                Text("Your data lives on this iPhone. Make a backup above before you erase it.")
+                Text("Your data lives on this iPhone. Back it up to iCloud Drive above, or export a copy yourself.")
             }
         }
         .id(redraw)
@@ -162,7 +185,6 @@ struct AppearancePicker: View {
     var changed: () -> Void = {}
     @AppStorage(Palette.key, store: Palette.store) private var palette = ""
     @AppStorage(Appearance.key) private var appearance = Appearance.dark.rawValue
-    @AppStorage(CalmAnimations.key) private var animations = CalmAnimations.standard.rawValue
     var body: some View {
         Section {
             Picker("Appearance", selection: $appearance.animation(Motion.spring)) {
@@ -176,17 +198,7 @@ struct AppearancePicker: View {
                     Text(Palette.from(palette).name).foregroundStyle(.secondary)
                 }
             }
-            Picker(selection: $animations) {
-                ForEach(CalmAnimations.Mode.allCases) { Text($0.title).tag($0.rawValue) }
-            } label: { Label("Animations", systemImage: "wand.and.stars") }
-            .pickerStyle(.menu)
-        } header: { Text("Appearance") } footer: {
-            switch CalmAnimations.Mode(rawValue: animations) ?? .once {
-            case .always: Text("Numbers count up and charts grow every time you open a screen.")
-            case .once: Text("Numbers count up and charts grow the first time you see a screen each time you open Aeonic. After that they're simply there.")
-            case .never: Text("Everything is there straight away, without any movement.")
-            }
-        }
+        } header: { Text("Appearance") }
     }
 }
 

@@ -22,8 +22,6 @@ struct CashView: View {
                 actions.appear(1)
                 if let c = cash, c.unlogged30d >= 5 { unloggedHint(c.unlogged30d).appear(2) }
                 historyCard.appear(3)
-                Text("Quicker: say “Log cash in Aeonic” to Siri, long-press the Aeonic icon, or put it on the Action Button (iPhone Settings → Action Button → Shortcut → Aeonic → Log cash).")
-                    .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
             }
             .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 24)
         }

@@ -3,23 +3,27 @@ import SwiftUI
 
 // Ask Aeonic: type a question about your money. Normally Apple's model on this iPhone works out what you mean and
 // Aeonic answers with your real numbers (Local/Ask.swift), so nothing is sent anywhere. If you connected an online AI in
-// its settings (the gear in here), it answers instead (Local/CloudAI.swift). What you ask isn't kept.
+// Settings, it answers instead (Local/CloudAI.swift). What you ask isn't kept.
 
 extension View {
-    /// The sparkle in the top bar that opens Ask Aeonic, on Overview and Budget.
+    /// The button next to a title that opens Ask Aeonic. Hidden on iPhones that can't run Apple's model.
     func askAeonic() -> some View { modifier(AskButton()) }
 }
 
 private struct AskButton: ViewModifier {
     @State private var asking = false
+    @State private var offered = false      // asking the system is slow, so once per visit and not on every redraw
     func body(content: Content) -> some View {
         content
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { asking = true } label: { Image(systemName: "sparkles").foregroundStyle(Theme.accent) }
-                        .accessibilityLabel("Ask Aeonic")
+                if offered {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { asking = true } label: { Image(systemName: "sparkles").foregroundStyle(Theme.accent) }
+                            .accessibilityLabel("Ask Aeonic")
+                    }
                 }
             }
+            .onAppear { offered = AskAI.status != .unsupported || AIProvider.current.isOnline }
             .sheet(isPresented: $asking) { AskView() }
     }
 }
@@ -36,7 +40,6 @@ struct AskView: View {
     @State private var status = AskAI.status
     @State private var who = AIProvider.current
     @State private var applied: Set<UUID> = []
-    @State private var settings = false
     @FocusState private var typing: Bool
 
     static let ideas = ["How much did I spend on food this month?", "Am I spending more than last month?", "Where do I shop the most?",
@@ -60,13 +63,8 @@ struct AskView: View {
                         .onChange(of: who) { _, p in UserDefaults.standard.set(p.rawValue, forKey: AIProvider.choiceKey) }
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Ask Aeonic settings")
-                }
             }
-            .navigationDestination(isPresented: $settings) { AskSettingsView() }
-            .onChange(of: settings) { _, open in if !open { who = AIProvider.current; status = AskAI.status } }      // you may have chosen another
-            .screenBackground(room: 0)      // the question field sits at the bottom
+            .screenBackground()
         }
         .onChange(of: scenePhase) { _, p in if p == .active { status = AskAI.status } }     // you may just have turned it on
     }
@@ -134,7 +132,7 @@ struct AskView: View {
                         Divider()
                         ForEach(a.rows) { r in
                             HStack(spacing: 12) {
-                                if let s = r.store { StoreMark(store: s, raw: r.raw, category: r.category, size: 32) } else { CategoryIcon(category: r.category, size: 32) }
+                                if let s = r.store { StoreMark(store: s, category: r.category, size: 32) } else { CategoryIcon(category: r.category, size: 32) }
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(r.title).font(.subheadline.weight(.medium)).lineLimit(1)
                                     if !r.detail.isEmpty { Text(r.detail).font(.caption).foregroundStyle(.secondary) }
@@ -204,14 +202,11 @@ struct AskView: View {
 
     private var notReady: some View {
         ContentUnavailableView {
-            Label(status == .downloading ? "Almost ready" : status == .unsupported ? "Choose who answers" : "Turn on Apple Intelligence", systemImage: "sparkles")
+            Label(status == .downloading ? "Almost ready" : "Turn on Apple Intelligence", systemImage: "sparkles")
         } description: {
             Text(status == .downloading
                  ? "Your iPhone is still downloading Apple's model. Keep it on Wi-Fi and charging, then try again."
-                 : status == .unsupported ? "This iPhone can't run Apple's model. An online AI can answer instead, with your own key."
                  : "Ask Aeonic uses Apple's model on your iPhone. Open the Settings app, tap Apple Intelligence & Siri and turn on Apple Intelligence.")
-        } actions: {
-            Button("Use an online AI") { settings = true }.buttonStyle(.ink)
         }
     }
 

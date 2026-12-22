@@ -12,10 +12,7 @@ struct TransactionsTab: View {
 /// Budget and insights in one place: what's left, your limits, and where the money went.
 struct BudgetTab: View {
     var body: some View {
-        MonthPage(title: "Budget", opensOnThisMonth: true) { month, months in BudgetPanel(month: month.wrappedValue, months: months) }
-            #if os(iOS)
-            .askAeonic()
-            #endif
+        MonthPage(title: "Budget", opensOnThisMonth: true) { month, _ in BudgetPanel(month: month.wrappedValue) }
     }
 }
 
@@ -543,7 +540,7 @@ struct CategoryDonutCard: View {
     }
 }
 
-/// Where you shopped: a pie with the five biggest stores, each with its logo, and the rest as one slice, then every store with its amount.
+/// Where you shopped: a pie with each store's logo next to its slice, then every store with its amount.
 struct StoreBarsCard: View {
     let state: AppState
     let zoom: Namespace.ID
@@ -551,16 +548,18 @@ struct StoreBarsCard: View {
     @State private var showAll = false
     @State private var picked: String?
 
-    /// The stores with a slice and a colour of their own. The rest share one grey slice.
-    private static let inPie = 5
-    private static let rest = "Other"
+    /// Colours repeat once there are many stores, but never side by side (the last slice also touches the first).
+    private static func color(_ i: Int, of n: Int) -> Color {
+        let k = Theme.slots.count
+        return Theme.slots[i == n - 1 && i > 0 && i % k == 0 ? 2 : i % k]
+    }
     /// Rent and insurance aren't shops and would dwarf the rest of the pie. They stay in the list below it.
     private static let notShops: Set<String> = ["housing", "insurance"]
 
     var body: some View {
         let all = state.summary.stores.filter { $0.total > 0 }
         let shops = all.filter { !Self.notShops.contains($0.category) }
-        let colors = Dictionary(zip(shops.prefix(Self.inPie).map(\.merchant), Theme.slots), uniquingKeysWith: { a, _ in a })
+        let colors = Dictionary(shops.enumerated().map { ($1.merchant, Self.color($0, of: shops.count)) }, uniquingKeysWith: { a, _ in a })
         let stores = showAll ? all : Array(all.prefix(8))
         let top = max(1, all.first?.total ?? 1)
         Card(title: "Spent by store", trailing: all.isEmpty ? nil : "\(all.count) store\(all.count == 1 ? "" : "s")") {
@@ -573,7 +572,7 @@ struct StoreBarsCard: View {
                         Button { open(s) } label: {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(alignment: .center, spacing: 10) {
-                                    StoreMark(store: s.merchant, raw: s.raw, category: s.category, size: 28)
+                                    StoreMark(store: s.merchant, category: s.category, size: 28)
                                     Text(s.merchant).font(.subheadline.weight(.medium)).lineLimit(1)
                                     Spacer(minLength: 8)
                                     Text(Money.format(s.total)).font(.subheadline).monospacedDigit()
@@ -611,41 +610,31 @@ struct StoreBarsCard: View {
     @ViewBuilder
     private func pie(_ shops: [StoreStat], _ colors: [String: Color]) -> some View {
         let total = shops.reduce(0) { $0 + $1.total }
-        let main = Array(shops.prefix(Self.inPie)), others = shops.dropFirst(Self.inPie)
-        let items = main.map { DonutChart.Item(id: $0.merchant, value: $0.total, color: colors[$0.merchant] ?? Theme.other) }
-            + (others.isEmpty ? [] : [DonutChart.Item(id: Self.rest, value: others.reduce(0) { $0 + $1.total }, color: Theme.other)])
+        let items = shops.map { DonutChart.Item(id: $0.merchant, value: $0.total, color: colors[$0.merchant] ?? Theme.other) }
         let amount = items.first { $0.id == picked }?.value ?? total
         let size: CGFloat = 188, ring = size / 2 + 24
         DonutChart(items: items, highlighted: items.contains { $0.id == picked } ? picked : nil, thickness: 28) { id in
-            if let s = main.first(where: { $0.merchant == id }) { open(s) }
-            else { withAnimation(Motion.spring) { picked = picked == id ? nil : id; showAll = true } }      // the stores in it are in the list
+            if let s = shops.first(where: { $0.merchant == id }) { open(s) }
         }
             .frame(width: size, height: size)
             .overlay {
                 VStack(spacing: 2) {
                     Text(Money.format(amount, whole: true)).font(.title3.weight(.bold)).monospacedDigit()
                         .contentTransition(.numericText(value: amount))
-                    Text(items.first { $0.id == picked }.map { $0.id == Self.rest ? "in \(others.count) other store\(others.count == 1 ? "" : "s")" : $0.id } ?? "in stores").font(.caption).foregroundStyle(.secondary)
+                    Text(items.first { $0.id == picked }?.id ?? "in stores").font(.caption).foregroundStyle(.secondary)
                         .lineLimit(2).multilineTextAlignment(.center).frame(maxWidth: 104)
                 }
                 .allowsHitTesting(false)
             }
             .overlay {
-                ForEach(Array(logos(main, total).enumerated()), id: \.element.0.merchant) { i, spot in
+                ForEach(Array(logos(shops, total).enumerated()), id: \.element.0.merchant) { i, spot in
                     let (s, turn) = spot
-                    Button { open(s) } label: { StoreMark(store: s.merchant, raw: s.raw, category: s.category, size: 30) }
+                    Button { open(s) } label: { StoreMark(store: s.merchant, category: s.category, size: 30) }
                         .buttonStyle(.press)
                         .scaleEffect(picked == s.merchant ? 1.15 : 1)
                         .modifier(PopIn(delay: 0.35 + 0.07 * Double(i)))
                         .offset(x: sin(turn * 2 * .pi) * (ring + (picked == s.merchant ? 7 : 0)),
                                 y: -cos(turn * 2 * .pi) * (ring + (picked == s.merchant ? 7 : 0)))
-                        .accessibilityHidden(true)
-                }
-                if let last = items.last, last.id == Self.rest {
-                    let turn = 1 - last.value / max(total, 0.01) / 2
-                    Text(Self.rest).font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        .modifier(PopIn(delay: 0.35 + 0.07 * Double(main.count)))
-                        .offset(x: sin(turn * 2 * .pi) * ring, y: -cos(turn * 2 * .pi) * ring)
                         .accessibilityHidden(true)
                 }
             }
@@ -685,7 +674,6 @@ struct PopIn: ViewModifier {
 struct BudgetPanel: View {
     @EnvironmentObject var model: AppModel
     let month: String
-    var months: [MonthTotal] = []
     @Namespace private var zoom
     @State private var state: AppState?     // the month you're looking at
     @State private var open: TxFilter?      // the category or store you tapped
@@ -707,9 +695,13 @@ struct BudgetPanel: View {
                                     .fixedSize()
                                     .foregroundStyle(limit - spent < 0 ? Theme.bad : .primary)
                                 #if os(iOS)
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: 12) { ForEach(rings(s)) { BudgetRings.Legend(ring: $0) } }
-                                    VStack(alignment: .leading, spacing: 4) { ForEach(rings(s)) { BudgetRings.Legend(ring: $0) } }
+                                HStack(spacing: 14) {
+                                    ForEach(rings(s)) { r in
+                                        HStack(spacing: 6) {
+                                            Circle().fill(r.tint).frame(width: 9, height: 9)
+                                            Text(r.id).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                        }
+                                    }
                                 }
                                 #endif
                             }
@@ -755,10 +747,8 @@ struct BudgetPanel: View {
     /// The month's recap and weekly reports.
     @ViewBuilder var insights: some View {
         #if os(iOS)
-        // This month isn't over, so it's last month's recap then.
-        let done = thisMonth ? AskPeriod.shift(month, -1) : month
-        if done < AppModel.monthString(Date()), !thisMonth || months.contains(where: { $0.month == done && $0.spent > 0 }) {
-            Button { AppRouter.shared.recapMonth = done } label: { link("\(Dates.month(done)) recap", "sparkles") }
+        if month < AppModel.monthString(Date()) {
+            Button { AppRouter.shared.recapMonth = month } label: { link("\(Dates.month(month)) recap", "sparkles") }
                 .buttonStyle(.press)
                 .appear(7)
         }
@@ -817,7 +807,6 @@ struct BudgetEditor: View {
     @State private var ready = false
     @State private var busy = false
     @State private var adding = false
-    @State private var unused = false           // the categories you haven't spent anything on are open
     @State private var steps = 0
     @FocusState private var typing: String?
 
@@ -827,11 +816,6 @@ struct BudgetEditor: View {
                 ("Saving", (model.state?.categories ?? []).filter { $0.group == "save" })]
     }
     private var used: [String: Double] { model.state?.summary.byCat ?? [:] }
-    /// Needs and Wants with nothing spent yet, together at the end. While that's all of them, as on the 1st, they stay where they are.
-    private var untouched: [Category] {
-        let all = groups.filter { $0.0 != "Saving" }.flatMap(\.1), none = all.filter { abs(used[$0.id] ?? 0) < 0.005 }
-        return none.count == all.count ? [] : none
-    }
     private var spent: Double? { showsMonth ? model.state?.summary.spent : nil }
     private func text(_ id: String) -> String { amounts[id] ?? model.state?.budgets[id].map(Self.plain) ?? "" }
 
@@ -845,16 +829,16 @@ struct BudgetEditor: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 16) {
-                    let rest = untouched, hidden = Set(rest.map(\.id))
                     top
-                    ForEach(groups.map { ($0.0, $0.1.filter { !hidden.contains($0.id) }) }.filter { !$0.1.isEmpty }, id: \.0) { name, cats in
-                        if name == "Saving" { notSpent(rest) }
-                        Card(title: name, trailing: Money.format(budgeted(cats), whole: true) + "/mo") {
-                            rows(cats)
+                    ForEach(groups, id: \.0) { name, cats in
+                        Card(title: name, trailing: Money.format(cats.reduce(0) { $0 + number(text($1.id)) }, whole: true) + "/mo") {
+                            ForEach(Array(cats.enumerated()), id: \.element.id) { i, c in
+                                row(c)
+                                if i < cats.count - 1 { Divider() }
+                            }
                             if name == "Saving" { Text("What you want to put aside each month. Ask Aeonic keeps it out of what you can spend.").font(.caption).foregroundStyle(.secondary) }
                         }
                     }
-                    if !groups.contains(where: { $0.0 == "Saving" && !$0.1.isEmpty }) { notSpent(rest) }
                     Button { adding = true } label: {
                         Label("Add category", systemImage: "plus.circle.fill").font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity).padding(.vertical, 16).foregroundStyle(Theme.accent)
@@ -865,7 +849,7 @@ struct BudgetEditor: View {
                 .padding(16)
             }
             .sheet(isPresented: $adding) {
-                CategoryEditor { id in Task { unused = true; try? await Task.sleep(for: .milliseconds(450)); typing = id } }      // straight to its budget
+                CategoryEditor { id in Task { try? await Task.sleep(for: .milliseconds(450)); typing = id } }      // straight to its budget
             }
             .onAppear {
                 guard !ready else { return }
@@ -916,42 +900,6 @@ struct BudgetEditor: View {
             }
         }
         .padding(.vertical, 8)
-    }
-
-    private func budgeted(_ cats: [Category]) -> Double { cats.reduce(0) { $0 + number(text($1.id)) } }
-
-    private func rows(_ cats: [Category]) -> some View {
-        ForEach(Array(cats.enumerated()), id: \.element.id) { i, c in
-            row(c)
-            if i < cats.count - 1 { Divider() }
-        }
-    }
-
-    /// Closed until you open it. How many there are and what they add up to always shows, so no budget is hidden.
-    @ViewBuilder private func notSpent(_ cats: [Category]) -> some View {
-        if !cats.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                Button { withAnimation(Motion.spring) { unused.toggle() } } label: {
-                    HStack(spacing: 10) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Nothing spent yet").font(.headline).foregroundStyle(Color.primary)
-                            Text("\(cats.count) categor\(cats.count == 1 ? "y" : "ies") · \(Money.format(budgeted(cats), whole: true)) budgeted")
-                                .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.down").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(unused ? 180 : 0))
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton)
-                .accessibilityValue(unused ? "Open" : "Closed")
-                if unused { rows(cats) }
-            }
-            .padding(18)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-        }
     }
 
     private func row(_ c: Category) -> some View {

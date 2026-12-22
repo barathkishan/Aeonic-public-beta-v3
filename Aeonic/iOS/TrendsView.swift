@@ -31,7 +31,7 @@ struct TrendsView: View {
                         chart(d)
                         list(d)
                         Text(d.full.filter { $0 }.count < 2 ? "Comparisons start once there are two complete months."
-                             : explained(d))
+                             : "“Usual” is the average of the other complete months you're looking at. This month isn't over, so it's left out.")
                             .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4)
                     }
                 } else { ProgressView().frame(minHeight: 300) }
@@ -40,7 +40,6 @@ struct TrendsView: View {
         }
         .navigationTitle("Trends").navigationBarTitleDisplayMode(.inline)
         .screenBackground()
-        .logoRefresh { await model.pullToRefresh() }
         .sensoryFeedback(.selection, trigger: month).sensoryFeedback(.selection, trigger: only)
         .task(id: model.lastUpdated) { await load() }
         .onChange(of: count) { _, _ in withAnimation(Motion.spring) { month = nil; build() } }
@@ -57,7 +56,7 @@ struct TrendsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(heading(d)).font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                 RollingMoney(value: month.map { totals[$0] } ?? d.average(cats), whole: true).font(.system(size: 34, weight: .bold, design: .rounded))
-                Text(remark(d, cats, named: true) ?? " ").font(.subheadline).foregroundStyle(.secondary)
+                Text(remark(d, cats) ?? " ").font(.subheadline).foregroundStyle(.secondary)
             }
             .lineLimit(1).minimumScaleFactor(0.7)
             .accessibilityElement(children: .combine)
@@ -108,20 +107,12 @@ struct TrendsView: View {
         return month.map { "\(what) in \(Dates.monthName(d.months[$0]))" } ?? "\(what), in a normal month"
     }
 
-    private func explained(_ d: Trends) -> String {
-        let left = "This month isn't over, so it's left out."
-        guard month == nil, let i = d.latest, let o = d.other(i) else { return left }
-        return "Amounts are for a normal month, the average of the complete ones. Below them, \(Dates.monthName(d.months[i])) is compared with \(Dates.monthName(d.months[o])). " + left
-    }
-
-    /// "€102 more than in October". `named` says which month that is about, when you haven't picked one.
-    private func remark(_ d: Trends, _ cats: [String], named: Bool = false) -> String? {
+    private func remark(_ d: Trends, _ cats: [String]) -> String? {
         guard let i = month ?? d.latest else { return nil }
         if !d.full[i] { return d.months[i] == AppModel.monthString(Date()) ? "so far this month" : "not a complete month" }
         guard let x = d.difference(cats, in: i) else { return nil }
-        let than = Dates.monthName(d.months[x.than])
-        let s = abs(x.amount) < 5 ? "About the same as in \(than)" : "\(Money.format(abs(x.amount), whole: true)) \(x.amount > 0 ? "more" : "less") than in \(than)"
-        return named && month == nil ? "\(Dates.monthName(d.months[i])): \(s.prefix(1).lowercased() + s.dropFirst())" : s
+        let when = month == nil ? " in \(Dates.monthName(d.months[i]))" : ""
+        return abs(x) < 5 ? "About the same as usual\(when)" : "\(Money.format(abs(x), whole: true)) \(x > 0 ? "more" : "less") than usual\(when)"
     }
 
     // MARK: Categories
@@ -180,7 +171,7 @@ struct TrendsView: View {
     }
 }
 
-/// What else there is on Budget: what's due next, two months compared, and the trend over many.
+/// What else there is on Budget: two months compared, the trend over many, and what's due next.
 struct BudgetLinks: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject private var router = AppRouter.shared

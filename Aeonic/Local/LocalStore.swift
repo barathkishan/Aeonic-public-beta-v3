@@ -72,7 +72,6 @@ struct LocalSettings: Codable, Hashable {
     // Optional so data saved by earlier versions still loads.
     var unalertedTx: [String]?      // new bank transactions not yet announced
     var insuranceMoved: Bool?       // insurance got its own category (done once)
-    var namesVersion: Int?          // the store names your payments were last checked against
     var budgetAlerts: [String]?     // "2026-12:dining:80" warnings already sent
     var alertedKeys: [String]?      // "date|amount|store" of purchases already announced (pending ones come back once booked)
 }

@@ -6,7 +6,6 @@ private struct Link: Codable { let link: String }
 
 /// On a group's page: invite friends, or see who has it on their phone.
 struct InviteRow: View {
-    @ObservedObject private var sync = GroupSync.shared
     let group: GroupInfo
     let action: () -> Void
     var body: some View {
@@ -17,7 +16,7 @@ struct InviteRow: View {
                     .frame(width: 36, height: 36).background(Theme.accent.opacity(0.16), in: Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     Text(group.link == nil ? "Invite friends" : on.isEmpty ? "Nobody has joined yet" : "Shared with \(on.formatted(.list(type: .and).locale(Locale(identifier: "en"))))").font(.body.weight(.medium))
-                    Text(group.link == nil ? "What they add shows up here by itself." : on.isEmpty ? "Send the link again" : sync.checked.map { "Everyone sees the same bills. Checked \($0)" } ?? "Everyone sees the same bills.").font(.caption).foregroundStyle(.secondary)
+                    Text(group.link == nil ? "What they add shows up here by itself." : on.isEmpty ? "Send the link again" : "Everyone sees the same bills.").font(.caption).foregroundStyle(.secondary)
                 }
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
@@ -52,7 +51,7 @@ struct InviteSheet: View {
                         ShareLink(item: link, subject: Text(group.name), message: Text("Join \(group.name) and add what you paid:")) { Label("Send the link", systemImage: "paperplane.fill").fontWeight(.semibold) }
                         Button { UIPasteboard.general.url = link; copied = true } label: { Label(copied ? "Copied" : "Copy the link", systemImage: copied ? "checkmark" : "doc.on.doc") }
                     } footer: { Text("Your friend taps it, chooses their name and adds what they paid. Whoever has the link can see and add bills, so only send it to people in \(group.name).") }
-                    if !group.alone { Section("Who's in") {
+                    Section("Who's in") {
                         ForEach(group.members.filter { !$0.gone && $0.id != group.me }) { m in
                             HStack(spacing: 12) {
                                 GroupBadge(name: m.name, size: 32, round: true)
@@ -62,7 +61,7 @@ struct InviteSheet: View {
                             }
                             .accessibilityElement(children: .combine)
                         }
-                    } }
+                    }
                     Section { Button("Turn off the link", role: .destructive) { asking = true }.disabled(working) } footer: { if let error { Text(error).foregroundStyle(Theme.bad) } }
                 } else {
                     Section {
@@ -189,7 +188,7 @@ struct JoinSheet: View {
             do {
                 let i: GroupInvite = try await model.api.send("POST", "api/groups/look", body: ["link": link])
                 if let id = i.group { dismiss(); onDone(id); return }       // you're in it already
-                withAnimation(Motion.spring) { invite = i; me = i.me ?? (i.people.allSatisfy(\.joined) ? "" : nil) }     // the same person as last time, or new when no name is free
+                withAnimation(Motion.spring) { invite = i }
             } catch { self.error = error.localizedDescription }
         }
     }

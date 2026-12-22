@@ -233,7 +233,6 @@ struct RootView: View {
             }
             // The lock sits in its own window, so it also covers open sheets and the recap.
             .task(id: "\(uncovered) \(splash) \(router.locked)") { await lookAgain() }
-            .task(id: scenePhase == .active) { if scenePhase == .active { await GroupSync.shared.run(model) } }      // what friends add shows up while you're here
             .onChange(of: shield, initial: true) { _, s in Shield.shared.show(s) }
             .animation(Motion.spring, value: router.locked)
             // Nothing opens over the launch screen: by the time it ends, the lock is up.

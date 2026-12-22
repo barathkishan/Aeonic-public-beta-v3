@@ -41,7 +41,6 @@ struct GroupsPage: View {
         ScrollView {
             VStack(spacing: 14) {
                 if let groups {
-                    if groups.contains(where: { $0.link != nil }) { GroupSyncProblem() }
                     if groups.isEmpty {
                         ContentUnavailableView {
                             Label("No groups yet", systemImage: "person.2")
@@ -242,10 +241,9 @@ struct GroupPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if let g = group {
-                    if g.link != nil { GroupSyncProblem() }
                     MatchCard(group: g)
                     debts(g)
-                    if GroupServer.current != nil && !(g.alone && g.debts.isEmpty && g.link == nil) { InviteRow(group: g) { sheet = .invite } }
+                    if GroupServer.current != nil { InviteRow(group: g) { sheet = .invite } }
                     history(g)
                 } else { ProgressView().frame(maxWidth: .infinity, minHeight: 300) }
             }
@@ -256,13 +254,11 @@ struct GroupPage: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { sheet = .edit } label: { Image(systemName: "person.crop.circle.badge.plus") }.accessibilityLabel("People and name")
-                if group?.alone != true {
-                    Menu {
-                        Button { sheet = .pick } label: { Label("One of my payments", systemImage: "creditcard") }
-                        Button { sheet = .friend } label: { Label("A friend paid", systemImage: "person") }
-                        Button { sheet = .cash } label: { Label("I paid in cash", systemImage: "banknote") }
-                    } label: { Image(systemName: "plus") }.accessibilityLabel("Add a bill")
-                }
+                Menu {
+                    Button { sheet = .pick } label: { Label("One of my payments", systemImage: "creditcard") }
+                    Button { sheet = .friend } label: { Label("A friend paid", systemImage: "person") }
+                    Button { sheet = .cash } label: { Label("I paid in cash", systemImage: "banknote") }
+                } label: { Image(systemName: "plus") }.accessibilityLabel("Add a bill")
             }
         }
         .sheet(item: $sheet) { s in
@@ -283,28 +279,15 @@ struct GroupPage: View {
             guard let all: [GroupInfo] = try? await model.api.get("api/groups") else { return }
             withAnimation(group == nil ? nil : Motion.spring) { group = all.first { $0.id == id } }
         }
-        .logoRefresh { await model.syncGroups(); await model.refresh() }
-        .task(id: group?.link) { if group?.link != nil { await GroupSync.shared.watch() } }      // what friends add appears while you're looking
+        .task(id: group?.link) {            // what friends add appears while you're looking
+            guard group?.link != nil else { return }
+            var pause = 20.0        // and less often the longer nothing happens
+            while !Task.isCancelled { await model.syncGroups(); try? await Task.sleep(for: .seconds(pause)); pause = min(pause * 1.5, 300) }
+        }
     }
 
     @ViewBuilder private func debts(_ g: GroupInfo) -> some View {
-        if g.alone && g.debts.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Only you are in \(g.name) so far").font(.headline)
-                Text(GroupServer.current == nil ? "Add the people you share costs with, then split bills here." : "Send friends a link, or add their names yourself. Then you can split bills here.").font(.subheadline).foregroundStyle(.secondary)
-                if GroupServer.current != nil && g.link == nil {
-                    Button { sheet = .invite } label: {
-                        Label("Invite friends", systemImage: "paperplane.fill").fontWeight(.semibold).foregroundStyle(Theme.onAccent).frame(maxWidth: .infinity).padding(.vertical, 13).background(Theme.accent, in: Capsule())
-                    }
-                    .buttonStyle(.press)
-                }
-                Button { sheet = .edit } label: {
-                    Text("Add names").fontWeight(.semibold).frame(maxWidth: .infinity).padding(.vertical, 11).background(Color.primary.opacity(0.1), in: Capsule())
-                }
-                .buttonStyle(.press)
-            }
-            .groupCard()
-        } else if g.debts.isEmpty {
+        if g.debts.isEmpty {
             HStack(spacing: 12) {
                 Image(systemName: "checkmark.circle.fill").font(.title2).foregroundStyle(Theme.accent)
                 Text(g.expenses.isEmpty ? "No bills yet. Tap + to add one, or split a payment in Transactions." : "Everyone is even.").font(.subheadline)
@@ -538,11 +521,6 @@ struct SettleSheet: View {
 
     private var value: Double { Double(paid.replacingOccurrences(of: ",", with: ".")) ?? 0 }
     private var mine: Bool { debt.to == group.me || debt.from == group.me }
-    /// Opens PayPal with the friend and the amount filled in. You send it there yourself.
-    private var paypal: URL? {
-        guard debt.from == group.me, value > 0, !cash, let n = GroupMember.paypalName(group.members.first(where: { $0.id == debt.to })?.paypal) else { return nil }
-        return URL(string: "https://paypal.me/\(n)/\(String(format: "%.2f", value))EUR")
-    }
 
     var body: some View {
         NavigationStack {
@@ -551,11 +529,9 @@ struct SettleSheet: View {
                     LabeledContent(debt.to == group.me ? "\(group.name(debt.from)) owes you" : debt.from == group.me ? "You owe \(group.name(debt.to))" : "\(group.name(debt.from)) owes \(group.name(debt.to))", value: Money.format(debt.amount))
                     AmountRow(title: "Paid", text: $paid)
                     if mine { Toggle("In cash", isOn: $cash) }
-                    if let paypal { Link(destination: paypal) { Label("Pay with PayPal", systemImage: "arrow.up.right.square").fontWeight(.semibold) } }
                 } footer: {
                     if let error { Text(error).foregroundStyle(Theme.bad) }
                     else if cash { Text(debt.to == group.me ? "Goes into your wallet." : "Comes out of your wallet.") }
-                    else if paypal != nil { Text("PayPal opens with \(group.name(debt.to)) and the amount filled in. Come back and tap Settle once you've sent it.") }
                     else if mine { Text("For a bank transfer you can also wait: when it shows up in your bank with \(group.name(debt.to == group.me ? debt.from : debt.to))'s name, Aeonic asks if it settles this.") }
                 }
             }
@@ -592,7 +568,6 @@ struct GroupEditor: View {
     var onDone: (String) -> Void
     @State private var name = ""
     @State private var mine = ""
-    @State private var paypal = ""
     @State private var people: [Row] = []
     @State private var error: String?
     @State private var saving = false
@@ -620,18 +595,15 @@ struct GroupEditor: View {
                     Button { add() } label: { Label("Add another", systemImage: "plus") }
                 } header: { Text("Friends") } footer: {
                     if let error { Text(error).foregroundStyle(Theme.bad) }
-                    else { Text((group == nil && GroupServer.current != nil ? "You're in it already. You can leave this empty and send friends a link afterwards. " : "You're in it already. ") + "Use the name on their bank account, so Aeonic can tell when they pay you back.") }
+                    else { Text("You're in it already. Use the name on their bank account, so Aeonic can tell when they pay you back.") }
                 }
-                if group?.link != nil {
-                    Section("Your name") { TextField("Your name", text: $mine).textContentType(.givenName) }
-                    Section { TextField("paypal.me/yourname", text: $paypal).textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL) } header: { Text("Your PayPal") } footer: { Text("Optional. Friends in this group can then pay you back with one tap.") }
-                }
+                if group?.link != nil { Section("Your name") { TextField("Your name", text: $mine).textContentType(.givenName) } }
                 if group != nil { Section { Button("Delete group", role: .destructive) { asking = true } } }
             }
             .navigationTitle(group == nil ? "New group" : "Edit group").navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(group == nil ? "Create" : "Save") { Task { await save() } }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || saving) }
+                ToolbarItem(placement: .confirmationAction) { Button(group == nil ? "Create" : "Save") { Task { await save() } }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || typed.isEmpty || saving) }
             }
             .confirmationDialog("Delete \(group?.name ?? "")?", isPresented: $asking, titleVisibility: .visible) {
                 Button("Delete group", role: .destructive) { Task { await delete() } }
@@ -639,7 +611,7 @@ struct GroupEditor: View {
         }
         .onAppear {
             guard people.isEmpty else { return }
-            if let g = group { name = g.name; mine = g.myName; paypal = g.members.first { $0.id == g.me }?.paypal ?? ""; people = g.members.filter { $0.id != g.me && !$0.gone }.map { Row(id: $0.id, name: $0.name, known: true) } }
+            if let g = group { name = g.name; mine = g.myName; people = g.members.filter { $0.id != g.me && !$0.gone }.map { Row(id: $0.id, name: $0.name, known: true) } }
             else { people = [Row()]; focus = "name" }
         }
     }
@@ -667,7 +639,6 @@ struct GroupEditor: View {
                 for r in typed where !r.known { try await patch(["add": r.name]) }
                 if name != g.name { try await patch(["name": name]) }
                 if g.link != nil && mine != g.myName { try await patch(["member": g.me, "rename": mine]) }
-                if g.link != nil && paypal != (g.members.first { $0.id == g.me }?.paypal ?? "") { try await patch(["paypal": paypal]) }
             } else {
                 let made: Made = try await model.api.send("POST", "api/groups", body: ["name": name, "people": typed.map(\.name)])
                 id = made.id

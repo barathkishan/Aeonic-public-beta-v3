@@ -6,7 +6,7 @@ import AppKit
 #endif
 
 /// Store logos built into the app (StoreLogos/logo-<key>.png), matched by store name and, failing that, by the
-/// bank's text (so "Health insurance" from Techniker shows TK, and cash at a Deutsche Bank ATM shows DB).
+/// bank's text (so "Health insurance" from Techniker shows TK).
 enum StoreLogos {
     private static let rules: [(String, String)] = [
         (#"^aldi s(ü|ue)d"#, "aldi-sued"), (#"\baldi\b"#, "aldi-nord"), (#"amazon|amzn"#, "amazon"), (#"\baok\b"#, "aok"),
@@ -22,7 +22,6 @@ enum StoreLogos {
         (#"vodafone"#, "vodafone"), (#"^wise\b|money added to wise|wise fee"#, "wise"),
         (#"woolworth"#, "woolworth"), (#"\bzara\b"#, "zara"),
         (#"openai|chatgpt"#, "openai"), (#"anthropic|claude\.ai|^claude$"#, "anthropic"),
-        (#"deutsche bank"#, "db"),
         (#"apotheke|pharmacy"#, "apotheke"),   // the red "A" every German pharmacy uses
     ]
     private static let compiled = rules.compactMap { p, k in (try? NSRegularExpression(pattern: p, options: .caseInsensitive)).map { ($0, k) } }

@@ -33,7 +33,7 @@ struct LogCardPaymentIntent: AppIntent {
 struct InstantStoresGuide: View {
     @Environment(\.openURL) private var openURL
     private let steps = [
-        ("wallet.pass.fill", "Run it when you pay", "In the Shortcuts app, tap +, then Edit, then Automation. Choose Wallet and pick your Deutsche Bank card."),
+        ("wallet.pass.fill", "Run it when you pay", "In the Shortcuts app, tap +, then Edit, then Automation. Choose Wallet and pick your bank card."),
         ("plus.circle.fill", "Add Aeonic", "Search for “Log card payment” and add it."),
         ("text.cursor", "Fill in the two blanks", "Tap Store, choose Shortcut Input, then Merchant. Tap Amount, choose Shortcut Input, then Amount."),
     ]

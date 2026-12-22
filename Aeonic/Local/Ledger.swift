@@ -17,11 +17,13 @@ struct Tx {
     let createdAt: String
     var paid: Double                // what actually left your account or wallet
     var people: Int? = nil          // split between this many
+    var group: String? = nil        // the name of the group it's shared in
+    var groupId: String? = nil
     var month: String { String(date.prefix(7)) }
 
     var json: J {
         ["id": id, "date": date, "amount": amount, "raw_name": rawName, "merchant": merchant, "source": source,
-         "pending": pending ? 1 : 0, "category": category, "full_amount": paid, "split_people": people ?? NSNull()]
+         "pending": pending ? 1 : 0, "category": category, "full_amount": paid, "split_people": people ?? NSNull(), "split_group": group ?? NSNull(), "split_group_id": groupId ?? NSNull()]
     }
 }
 
@@ -33,6 +35,8 @@ actor LocalEngine {
     private var effective: [Tx]?
     var syncInFlight = false             // one bank sync at a time
     var lastSyncResult: J = ["added": 0, "synced": 0, "errors": [String]()]
+    var groupsBusy = false, groupsAgain = false     // one update of the shared groups at a time
+    lazy var groupPhone = Self.phoneName()
     var tokenCacheValue: (String, Date)?   // Enable Banking token, reused for its hour
 
     init(store: LocalStore = LocalStore()) {
@@ -97,6 +101,9 @@ actor LocalEngine {
         if let e = effective { return e }
         let rules = data.merchantRules
         let splits = Dictionary((data.splits ?? []).map { ($0.txId, $0) }, uniquingKeysWith: { a, _ in a })
+        let groups = (data.groups ?? []).filter { $0.gone != true }
+        let groupName = Dictionary(groups.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let friendPaid = Dictionary(groups.flatMap { g in g.expenses.compactMap { e in e.txId.map { ($0, g.id) } } }, uniquingKeysWith: { a, _ in a })
         // Newest first; same day and same time keep the order they were stored in.
         var rows: [(Int, Tx)] = []
         rows.reserveCapacity(data.transactions.count)
@@ -115,10 +122,10 @@ actor LocalEngine {
             // Unless you've already chosen one: then it shows in that category straight away.
             if let p = catPicks[t.id] ?? noteFor[t.id].flatMap({ catPicks[$0] }), Categorize.group[p.category] != nil { cat = p.category }
             else if t.pending && t.amount < 0 && ["needs", "wants"].contains(Categorize.group[cat] ?? "") { cat = "pending" }
-            let sp = splits[t.id]
+            let sp = splits[t.id], gid = sp?.group.flatMap { groupName[$0] == nil ? nil : $0 } ?? friendPaid[t.id]
             rows.append((i, Tx(id: t.id, date: t.date, amount: sp.map { min(0, r2(t.amount + $0.owed)) } ?? t.amount, rawName: t.rawName, merchant: merchant,
                                source: t.source, pending: t.pending, category: cat, createdAt: t.createdAt,
-                               paid: t.amount, people: sp?.people)))
+                               paid: t.amount, people: sp?.people, group: gid.flatMap { groupName[$0] }, groupId: gid)))
         }
         rows.sort { a, b in
             if a.1.date != b.1.date { return a.1.date > b.1.date }
@@ -195,7 +202,9 @@ actor LocalEngine {
         for l in data.splits ?? [] where l.lentCash == true && l.date >= start && l.date <= end { s += l.total }
         // Friends you paid back in cash.
         for p in (data.borrows ?? []).flatMap(\.payments) where p.cash && p.date >= start && p.date <= end { s += p.amount }
-        return (w, s, r)
+        // The same in your groups.
+        let g = groupCash(start, end)
+        return (w, s + g.gave, r + g.got)
     }
 
     /// Cash in your pocket = your starting point + ATM withdrawals + cash received − cash you logged spending.

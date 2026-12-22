@@ -183,7 +183,7 @@ struct Confetti: View {
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .sensoryFeedback(.success, trigger: trigger)
-        .onChange(of: trigger) { _, _ in if !reduceMotion { start = Date() } }
+        .onChange(of: trigger) { _, _ in if !reduceMotion && !CalmAnimations.never { start = Date() } }
         .task(id: start) {
             guard start != nil else { return }
             try? await Task.sleep(for: .seconds(Self.length))

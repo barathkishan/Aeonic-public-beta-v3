@@ -87,10 +87,12 @@ struct LocalData: Codable {
     var plans: [String: [ChallengeDef]] = [:]
     var splits: [BillSplit]?        // optional so data saved by earlier versions still loads
     var borrows: [Borrow]?          // things friends paid for you
+    var groups: [SplitGroup]?       // friends you share costs with
     var cardNotes: [CardNote]?      // card payments your iPhone reported before the bank did
     var storePicks: [String: String]?   // transaction id -> the store you chose yourself
     var customCategories: [CustomCategory]?
     var categoryPicks: [String: CategoryPick]?  // categories you chose for payments not booked yet
+    var regulars: [RegularChoice]?              // regular payments you changed, removed or added yourself
     var totalBudget: Double?                    // one limit for all spending each month; nil = your categories added up
 }
 
@@ -182,6 +184,8 @@ enum Day {
         return (String(format: "%04d-%02d-01", parts[0], parts[1]), String(format: "%04d-%02d-%02d", parts[0], parts[1], range.count))
     }
 
+    /// "4 January"
+    static func said(_ s: String) -> String { "\(day(s)) \(AskPeriod.monthNames[max(0, min(11, (Int(s.dropFirst(5).prefix(2)) ?? 1) - 1))])" }
     static func day(_ s: String) -> Int { Int(s.suffix(2)) ?? 1 }
 
     private static let stamp = try! NSRegularExpression(pattern: #"\b(?:(\d{2})[-.](\d{2})[-.](\d{4})|(\d{4})-(\d{2})-(\d{2}))T\d{2}:\d{2}"#)

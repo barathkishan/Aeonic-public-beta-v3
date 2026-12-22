@@ -7,3 +7,5 @@ GoogleService-Info.plist
 Aeonic backup*.json
 Autarkic backup*.json
 Sprout backup*.json
+groups.json
+Setup/

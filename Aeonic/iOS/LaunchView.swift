@@ -11,7 +11,7 @@ struct SplashView: View {
     var body: some View {
         ZStack {
             LaunchLayout.ground.ignoresSafeArea()
-            LaunchDrawing(still: reduceMotion, onFinished: onFinished)
+            LaunchDrawing(still: reduceMotion || CalmAnimations.never, onFinished: onFinished)
                 .frame(width: LaunchLayout.size.width, height: LaunchLayout.size.height)
                 .offset(y: LaunchLayout.offset)
         }

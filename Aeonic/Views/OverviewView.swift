@@ -9,11 +9,10 @@ struct OverviewView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let s = model.state {
                     StatusLine()
-                    BalanceHeader(state: s).appear(0).scrollFade()
                     #if os(iOS)
-                    QuickStats(state: s).appear(1).scrollFade()
-                    PerDayCard().revealWhenSeen().appear(2).scrollFade()
+                    OverviewPage(state: s)
                     #else
+                    BalanceHeader(state: s).appear(0).scrollFade()
                     QuickStats(state: s).appear(1).scrollFade()
                     #endif
                     #if os(macOS)
@@ -48,6 +47,7 @@ struct OverviewView: View {
         .tabTitle("Overview")
         #if os(iOS)
         .askAeonic()
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { AppRouter.shared.settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings") } }
         #endif
     }
 }
@@ -142,24 +142,34 @@ struct QuickStats: View {
         // Not a lazy grid: that would start the second row's animations late.
         VStack(spacing: 12) {
             HStack(spacing: 12) {
-            stat("Left this month", state.remaining, color: Theme.accent, icon: "wallet.pass.fill",
+            stat("Left this month", state.remaining, color: Theme.chart, icon: "wallet.pass.fill",
                  sub: "of \(Money.format(state.spendBudget, whole: true)) budget", bad: state.remaining < 0,
                  part: state.spendBudget > 0 ? state.remaining / state.spendBudget : 0)
-            stat("Spent", state.summary.spent, color: Theme.orange, icon: "arrow.up.right",
+            stat("Spent", state.summary.spent, color: Theme.chartSecond, icon: "arrow.up.right",
                  sub: income > 0 ? "of \(Money.format(income, whole: true)) income" : "\(state.daysLeft) days to go",
                  part: state.summary.spent / max(1, income > 0 ? income : state.spendBudget))
             }
             HStack(spacing: 12) {
             let kept = income - state.summary.spent
-            stat("Money in", income, color: Theme.sky, icon: "arrow.down.left",
+            stat("Money in", income, color: Theme.chart, icon: "arrow.down.left",
                  sub: income > 0 ? "\(Money.format(abs(kept), whole: true)) \(kept < 0 ? "less" : "more") than spent" : "nothing yet this month",
                  part: income > 0 ? kept / income : 0)
-            stat("Bills paid", bills, color: Theme.violet, icon: "house.fill",
+            stat("Bills paid", bills, color: Theme.chartSecond, icon: "house.fill",
                  sub: "of \(Money.format(billsBudget, whole: true)): rent, phone…", part: billsBudget > 0 ? bills / billsBudget : 0)
             }
         }
     }
     func stat(_ label: String, _ amount: Double, color: Color, icon: String, sub: String, bad: Bool = false, part: Double) -> some View {
+        StatTile(label: label, amount: amount, color: color, icon: icon, sub: sub, bad: bad, part: part)
+    }
+}
+
+/// One number of the month with a small meter.
+struct StatTile: View {
+    let label: String, amount: Double, color: Color, icon: String, sub: String
+    var bad = false
+    let part: Double
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 7) {
                 Image(systemName: icon).font(.system(size: 13, weight: .semibold)).foregroundStyle(color).bounceOnAppear(delay: 0.35)
@@ -222,7 +232,7 @@ struct ChallengeRow: View {
     var tint: Color {
         if c.status == "over" || c.status == "missed" { return Theme.bad }
         if c.type == "max" && fraction >= 0.8 && c.status != "met" { return Theme.warn }
-        return Theme.accent
+        return Theme.chart
     }
     func fmt(_ v: Double) -> String {
         switch c.unit {

@@ -161,6 +161,8 @@ struct Transaction: Codable, Identifiable, Hashable {
     let category: String
     var fullAmount: Double?     // what you paid, when `amount` is only your part of a split bill
     var splitPeople: Int?
+    var splitGroup: String?     // the group it's shared in
+    var splitGroupId: String?
 }
 
 /// A bill you paid for several people.
@@ -179,7 +181,55 @@ struct SplitBill: Codable, Identifiable, Hashable {
     var manual: Bool?       // added by hand, not part of a payment
     var note: String?
     var lentCash: Bool?
+    var group: String?      // the group it's shared in
+    var loose: Bool?        // never was in a group
 }
+
+/// Friends you share costs with, and who owes whom right now.
+struct GroupInfo: Codable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let me: String
+    let link: String?          // friends have it on their phones too
+    let myName: String         // what they see you as
+    let members: [GroupPerson]
+    let expenses: [GroupBill]
+    let payments: [GroupPaid]
+    let debts: [GroupOwes]
+    let getBack: Double
+    let owe: Double
+    let lastUsed: String
+    let matches: [GroupMatch]
+    func name(_ id: String) -> String { members.first { $0.id == id }?.name ?? "Someone" }
+    var friends: String {
+        let n = members.filter { $0.id != me && !$0.gone }.map(\.name)
+        return n.count > 3 ? n.prefix(2).joined(separator: ", ") + " and \(n.count - 2) more" : n.joined(separator: ", ")
+    }
+}
+struct GroupPerson: Codable, Identifiable, Hashable { let id: String; let name: String; let gone: Bool; let joined: Bool; let balance: Double }
+/// What a link leads to, before you join.
+struct GroupInvite: Codable, Hashable { let name: String; let group: String?; let people: [Person]; struct Person: Codable, Identifiable, Hashable { let id: String; let name: String; let joined: Bool } }
+struct GroupNews: Codable { let news: [String]; let changed: Bool; let error: String? }
+/// One bill in a group. `effect` is what it does for you: above zero you get money back, below zero you owe.
+struct GroupBill: Codable, Identifiable, Hashable {
+    let id: String
+    let title: String
+    let rawName: String
+    let category: String
+    let date: String
+    let total: Double
+    let payer: String
+    let shares: [String: Double]
+    let weights: [String: Int]?
+    let txId: String?
+    let effect: Double
+    var added: String?
+}
+struct GroupPaid: Codable, Identifiable, Hashable { let id: String; let from: String; let to: String; let amount: Double; let date: String; let cash: Bool; let bank: Bool }
+struct GroupOwes: Codable, Hashable { let from: String; let to: String; let amount: Double }
+/// A bank payment that looks like someone settling up.
+struct GroupMatch: Codable, Hashable { let from: String; let to: String; let owed: Double; let txId: String; let amount: Double; let date: String }
+
 struct SplitList: Codable { let total: Double; let splits: [SplitBill]; var borrows: [FriendBuy]? }
 
 /// Something a friend paid for you.
@@ -245,6 +295,34 @@ struct ReportSummary: Codable, Identifiable, Hashable {
     let allowance: Double
     let hasCoach: Bool
 }
+
+/// Something you pay again and again, and when it's next expected.
+struct RegularPayment: Codable, Identifiable, Hashable {
+    struct Paid: Codable, Hashable { let date: String; let amount: Double }
+    let id: String
+    let name: String
+    let category: String
+    let amount: Double
+    let every: String
+    let last: String?
+    let next: String
+    let state: String       // due, late, on_its_way or ended
+    let monthly: Double
+    let varies: Bool
+    let guessed: Bool
+    let own: Bool
+    let history: [Paid]
+
+    /// How often it's paid until that day.
+    func times(until end: String) -> Int {
+        guard let e = Every(rawValue: every) else { return 0 }
+        var n = 0, d = max(next, Day.today)
+        while d <= end { n += 1; d = e.next(after: d, day: Day.day(d)) }
+        return n
+    }
+}
+
+struct RegularList: Codable { let payments: [RegularPayment]; let removed: Int }
 
 struct Recurring: Codable, Identifiable, Hashable {
     var id: String { merchant }

@@ -59,13 +59,14 @@ struct AeonicApp: App {
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
-            case .active: AppRouter.shared.iconMessage = false; model.cameBack(); Task { await model.openedSync(); model.checkRecap() }
+            case .active: AppRouter.shared.iconMessage = false; AppRouter.shared.justUnlocked = false; model.cameBack(); Task { await model.openedSync(); model.checkRecap() }
             case .background:
                 AppRouter.shared.iconMessage = false
+                AppRouter.shared.justUnlocked = false
                 model.wentAway()
                 Task { try? await model.shielded { await CloudBackup.shared.backUp(engine: model.engine); await GoogleSync.shared.save(engine: model.engine) } }   // a fresh copy whenever you leave
                 BackgroundSync.schedule()
-                if Prefs.on(Prefs.faceID) { AppRouter.shared.locked = true }  // locks again whenever you leave the app
+                if Prefs.on(Prefs.faceID) { AppRouter.shared.locked = true; FaceGate.shared.reset() }  // locks again whenever you leave the app
             default: break
             }
         }
@@ -114,6 +115,7 @@ struct RootView: View {
     #if os(iOS)
     @ObservedObject private var router = AppRouter.shared
     @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
     #endif
 
     var body: some View {
@@ -121,6 +123,7 @@ struct RootView: View {
             .tint(Theme.accent)
             .scrollIndicators(.never)       // no scroll bars on any screen
             .toggleStyle(SwitchToggleStyle(tint: Theme.accent))
+            .transaction { if CalmAnimations.never { $0.animation = nil; $0.disablesAnimations = true } }
             .preferredColorScheme((Appearance(rawValue: appearance) ?? .dark).scheme)
             .overlay(alignment: .bottom) { Toast().animation(Motion.spring, value: model.message) }
     }
@@ -129,7 +132,21 @@ struct RootView: View {
     private var shield: Shield.Cover {
         if splash || !model.isPaired { return .none }
         if router.locked && Prefs.on(Prefs.faceID) { return .lock }
-        return scenePhase == .active || (scenePhase == .inactive && router.iconMessage) ? .none : .privacy
+        return scenePhase == .active || (scenePhase == .inactive && (router.iconMessage || router.justUnlocked)) ? .none : .privacy
+    }
+    #endif
+
+    #if os(iOS)
+    /// Nothing covers the app any more. Numbers start counting a moment later, so they don't finish behind the lock.
+    private var uncovered: Bool {
+        !splash && !(router.locked && Prefs.on(Prefs.faceID)) && (scenePhase == .active || router.justUnlocked)
+    }
+    private func lookAgain() async {
+        if uncovered {
+            guard !visible else { return }
+            try? await Task.sleep(for: .seconds(0.15))
+            if !Task.isCancelled { visible = true }
+        } else if splash || (router.locked && Prefs.on(Prefs.faceID)) { visible = false }     // a pulled-down Notification Centre changes nothing
     }
     #endif
 
@@ -138,7 +155,16 @@ struct RootView: View {
         built = true
         // Behind the lock there's nothing to fade: it shows the same logo in the same place.
         #if os(iOS)
-        if router.locked && Prefs.on(Prefs.faceID) && model.isPaired { splash = false; model.launchShown(); return }
+        if router.locked && Prefs.on(Prefs.faceID) && model.isPaired {
+            // Face ID already knew you while the logo was being drawn: straight in, no lock screen.
+            if FaceGate.shared.state == .passed, AppPasscode.isSet || UserDefaults.standard.bool(forKey: AppPasscode.skipped) {
+                FaceGate.shared.reset()
+                AppPasscode.fails = 0
+                router.opening = false
+                router.justUnlocked = UIApplication.shared.applicationState != .active
+                router.locked = false
+            } else { splash = false; model.launchShown(); return }
+        }
         #endif
         withAnimation(.easeOut(duration: 0.3)) { splash = false }
         #if os(iOS)
@@ -175,37 +201,54 @@ struct RootView: View {
             ZStack {
                 Theme.bg.ignoresSafeArea()
                 if !splash { WelcomeView() }
-                if splash { SplashView { endSplash() }.transition(.asymmetric(insertion: .identity, removal: .opacity)).zIndex(1) }
+                if splash { SplashView { endSplash() }.transition(.asymmetric(insertion: .identity, removal: .opacity)).zIndex(1).onAppear { SystemTint.apply() } }
             }
             .task { try? await Task.sleep(for: .seconds(4)); endSplash() }
         } else {
             ZStack {
             Theme.bg.ignoresSafeArea()
-            if built { TabView {
-                Tab("Overview", systemImage: "square.grid.2x2") { NavigationStack { OverviewView() }.background(TabTopSpace()).calmScreen("overview").id("\(model.freshStart) \(palette)") }
-                Tab("Transactions", systemImage: "list.bullet.rectangle") { NavigationStack { TransactionsTab() }.calmScreen("transactions").id("\(model.freshStart) \(palette)") }
-                Tab("Budget", systemImage: "chart.pie") { NavigationStack { BudgetTab() }.calmScreen("budget").id("\(model.freshStart) \(palette)") }
-                Tab("Cash", systemImage: "banknote") { NavigationStack { CashView() }.calmScreen("cash").id("\(model.freshStart) \(palette)") }
-                // Not restarted when you come back: you may have left to copy a password or a file.
-                Tab("Settings", systemImage: "gearshape") { NavigationStack { PhoneSettingsView() }.calmScreen("settings") }
+            if built { TabView(selection: $router.tab) {
+                Tab("Overview", systemImage: "square.grid.2x2", value: AppRouter.Tab.overview) { NavigationStack { OverviewView() }.background(TabTopSpace()).calmScreen("overview").id("\(model.freshStart) \(palette)") }
+                Tab("Transactions", systemImage: "list.bullet.rectangle", value: AppRouter.Tab.transactions) { NavigationStack { TransactionsTab() }.calmScreen("transactions").id("\(model.freshStart) \(palette)") }
+                Tab("Budget", systemImage: "chart.pie", value: AppRouter.Tab.budget) { NavigationStack { BudgetTab() }.calmScreen("budget").id("\(model.freshStart) \(palette)") }
+                Tab("Groups", systemImage: "person.2", value: AppRouter.Tab.groups) { NavigationStack { GroupsPage() }.calmScreen("groups").id("\(model.freshStart) \(palette)") }
+                Tab("Cash", systemImage: "banknote", value: AppRouter.Tab.cash) { NavigationStack { CashView() }.calmScreen("cash").id("\(model.freshStart) \(palette)") }
             }
-            .environment(\.revealed, !splash && !(router.locked && Prefs.on(Prefs.faceID)))
+            .environment(\.revealed, visible)
             .tabBarMinimizeBehavior(.never)          // the bar stays put while you scroll
             }
             if splash {
                 SplashView { endSplash() }
                     .transition(.asymmetric(insertion: .identity, removal: .opacity))
                     .zIndex(1)
+                    .onChange(of: scenePhase, initial: true) { _, p in
+                        // Face ID looks while the logo draws, so the two take no longer than one.
+                        if p == .active, splash, router.locked, Prefs.on(Prefs.faceID), FaceGate.shared.state == .idle { FaceGate.shared.ask() }
+                    }
+                    .onAppear { SystemTint.apply() }
                     .task { try? await Task.sleep(for: .seconds(0.08)); built = true }
             }
             }
             // The lock sits in its own window, so it also covers open sheets and the recap.
+            .task(id: "\(uncovered) \(splash) \(router.locked)") { await lookAgain() }
             .onChange(of: shield, initial: true) { _, s in Shield.shared.show(s) }
             .animation(Motion.spring, value: router.locked)
             // Nothing opens over the launch screen: by the time it ends, the lock is up.
             .sheet(isPresented: Binding(get: { router.quickCash && !splash }, set: { router.quickCash = $0 })) { QuickCashSheet() }
             .fullScreenCover(item: Binding(get: { splash ? nil : router.recapMonth.map(RecapMonth.init) },
                                            set: { router.recapMonth = $0?.id })) { m in RecapView(month: m.id) }
+            .sheet(item: Binding(get: { splash || (router.locked && Prefs.on(Prefs.faceID)) ? nil : router.invite }, set: { router.invite = $0 })) { i in
+                JoinSheet(link: i.link) { router.open(group: $0) }
+            }
+            // Not part of a tab, so it stays as it is while you leave to copy a password or choose other colours.
+            .sheet(isPresented: Binding(get: { router.settings && !splash }, set: { router.settings = $0 })) {
+                NavigationStack { PhoneSettingsView().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { router.settings = false } } } }
+                    .calmScreen("settings").tint(Theme.accent).modifier(SheetAppearance())
+                    .overlay(alignment: .bottom) { Toast().animation(Motion.spring, value: model.message) }
+            }
+            .onChange(of: "\(router.quickCash) \(router.recapMonth ?? "") \(router.invite?.id ?? "")") { _, _ in if router.quickCash || router.recapMonth != nil || router.invite != nil { router.settings = false } }
+            .onDisappear { router.settings = false }
+            .onOpenURL { if $0.scheme == "aeonic", $0.host() == "join" { router.invite = .init(link: $0.absoluteString) } }
             .task {
                 try? await Task.sleep(for: .seconds(4))   // the launch animation ends it; this is only a safety net
                 endSplash()
@@ -278,7 +321,8 @@ enum BackgroundSync {
     static let id = (Bundle.main.bundleIdentifier ?? "local.sprout.public") + ".refresh"
     static func schedule() {
         let req = BGAppRefreshTaskRequest(identifier: id)
-        req.earliestBeginDate = Date(timeIntervalSinceNow: 6 * 3600)
+        // Every 6 hours for your bank; every hour when friends can add bills to your groups.
+        req.earliestBeginDate = Date(timeIntervalSinceNow: UserDefaults.standard.bool(forKey: "groupsShared") ? 3600 : 6 * 3600)
         try? BGTaskScheduler.shared.submit(req)
     }
 }
@@ -336,4 +380,13 @@ struct ParallaxCredit: View {
 
 #if os(iOS)
 struct RecapMonth: Identifiable { let id: String }
+#endif
+
+#if os(iOS)
+/// An open sheet doesn't follow when you switch between light and dark, so this one is told directly.
+private struct SheetAppearance: ViewModifier {
+    @AppStorage("appearance") private var appearance = Appearance.dark.rawValue
+    private var phone: ColorScheme { (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.screen.traitCollection.userInterfaceStyle == .light ? .light : .dark }
+    func body(content: Content) -> some View { content.preferredColorScheme((Appearance(rawValue: appearance) ?? .dark).scheme ?? phone) }
+}
 #endif

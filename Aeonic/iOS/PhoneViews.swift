@@ -82,15 +82,26 @@ struct PhoneSettingsView: View {
     @State private var importingCSV = false
     @State private var backupURL: URL?
     @State private var confirmErase = false
-    @AppStorage(CalmAnimations.key) private var animateOnce = true
+    @AppStorage(CalmAnimations.key) private var animations = CalmAnimations.standard.rawValue
+    @State private var drawn = Palette.current.palette.id
+    @State private var redraw = 0       // a new scheme: draw this page again once you're back on it
     @AppStorage(Palette.key, store: Palette.store) private var palette = ""
 
     var body: some View {
         AppForm {
-            AppearancePicker()
+            AppearancePicker { if drawn != palette { drawn = palette; redraw += 1 } }
             Section {
-                Toggle("Reduce animations", isOn: $animateOnce)
-            } footer: { Text("Numbers and charts play in the first time you see a screen after opening Aeonic, then stay put. Turn this off to see them every time.") }
+                Picker("Animations", selection: $animations) {
+                    ForEach(CalmAnimations.Mode.allCases) { Text($0.title).tag($0.rawValue) }
+                }
+                .pickerStyle(.segmented)
+            } header: { Text("Animations") } footer: {
+                switch CalmAnimations.Mode(rawValue: animations) ?? .once {
+                case .always: Text("Numbers count up and charts grow every time you open a screen.")
+                case .once: Text("Numbers count up and charts grow the first time you see a screen each time you open Aeonic. After that they're simply there.")
+                case .never: Text("Everything is there straight away, without any movement.")
+                }
+            }
             Section {
                 NavigationLink { CategoriesView() } label: { Label("Categories", systemImage: "square.grid.2x2.fill") }
                 NavigationLink { AskSettingsView() } label: { Label("Ask Aeonic", systemImage: "sparkles") }
@@ -98,7 +109,7 @@ struct PhoneSettingsView: View {
                     HStack {
                         Label("Tax estimate", systemImage: "percent")
                         Text("BETA").font(.caption2.weight(.bold)).padding(.horizontal, 6).padding(.vertical, 2)
-                            .foregroundStyle(Theme.orange).background(Theme.orange.opacity(0.16), in: Capsule())
+                            .foregroundStyle(Theme.accent).background(Theme.accent.opacity(0.16), in: Capsule())
                     }
                 }
             } footer: { Text("Make your own categories, with your own name, icon and colour. The tax estimate is a rough guide while it's in beta, and it's never taken off your income in Aeonic.") }
@@ -154,7 +165,8 @@ struct PhoneSettingsView: View {
                 Text("Your data lives on this iPhone. Back it up to iCloud Drive above, or export a copy yourself.")
             }
         }
-        .tabTitle("Settings")
+        .id(redraw)
+        .navigationTitle("Settings").navigationBarTitleDisplayMode(.inline)
         .keyboardDone()
         .screenBackground()
         .fileImporter(isPresented: $importingCSV, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { r in
@@ -170,6 +182,7 @@ struct PhoneSettingsView: View {
 }
 
 struct AppearancePicker: View {
+    var changed: () -> Void = {}
     @AppStorage(Palette.key, store: Palette.store) private var palette = ""
     @AppStorage(Appearance.key) private var appearance = Appearance.dark.rawValue
     var body: some View {
@@ -178,7 +191,7 @@ struct AppearancePicker: View {
                 ForEach(Appearance.allCases) { Text($0.title).tag($0.rawValue) }
             }
             .pickerStyle(.segmented)
-            NavigationLink { ColoursView() } label: {
+            NavigationLink { ColoursView().onDisappear(perform: changed) } label: {
                 HStack {
                     Label("Colours", systemImage: "paintpalette.fill")
                     Spacer()

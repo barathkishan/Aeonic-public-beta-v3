@@ -5,8 +5,9 @@ import UIKit
 /// Pull to sync with the logo: one line draws it as you pull, its bars light up in turn while your bank is asked,
 /// and it's whole once the answer is in.
 private struct LogoRefresh: ViewModifier {
-    let action: () async -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let action: @MainActor () async -> Void
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    private var reduceMotion: Bool { systemReduce || CalmAnimations.never }
     @State private var pull: CGFloat = 0            // how far the page is pulled below its top
     @State private var top: CGFloat?                // the page's normal top inset (it grows while refreshing)
     @State private var idle = true
@@ -45,7 +46,8 @@ private struct LogoLoader: View {
     let line: CGFloat
     let busy: Bool
     let whole: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceMotion) private var systemReduce
+    private var reduceMotion: Bool { systemReduce || CalmAnimations.never }
     var body: some View {
         ZStack {
             ForEach(0..<LogoBar.count, id: \.self) { i in
@@ -68,7 +70,7 @@ private struct LogoLoader: View {
 
 extension View {
     /// Pull down to refresh, with the logo instead of the usual spinner on iPhone.
-    @ViewBuilder func logoRefresh(_ action: @escaping () async -> Void) -> some View {
+    @ViewBuilder func logoRefresh(_ action: @escaping @MainActor () async -> Void) -> some View {
         #if os(iOS)
         modifier(LogoRefresh(action: action))
         #else

@@ -180,6 +180,7 @@ extension LocalEngine {
     /// Removes a split; whatever a friend's purchase took off it is owed to that friend again.
     func dropSplit(_ id: String) {
         data.splits?.removeAll { $0.id == id }
+        dropGroupBills(splitId: id)
         for i in (data.borrows ?? []).indices { data.borrows![i].payments.removeAll { $0.offset == id } }
     }
 }

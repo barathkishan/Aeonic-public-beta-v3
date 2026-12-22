@@ -28,8 +28,16 @@ enum Theme {
     static var brandDark: Color { Palette.current.dark }
     static var logoLight: Color { Palette.current.logoLight }
     static var logoGrey: Color { Palette.current.logoDeep }
+    /// The scheme's second colour, where two things need telling apart.
+    static var second: Color { Palette.current.second }
     /// Text and symbols on top of the accent colour.
     static var onAccent: Color { Palette.current.onAccent }
+    // Graphs keep these colours in every scheme, so the same colour always means the same thing.
+    static let chart = Color.dynamic(light: Color(hex: 0x13806F), dark: Color(hex: 0x1FD3BE))
+    static let chartSecond = Color.dynamic(light: Color(hex: 0x4A749C), dark: Color(hex: 0x6F9CC6))
+    /// Text on top of the full graph colour.
+    static let onChart = Color.dynamic(light: .white, dark: .black)
+
     // Status.
     static let warn = Color.dynamic(light: Color(hex: 0xD97706), dark: Color(hex: 0xFBBF24))
     static let bad = Color.dynamic(light: Color(hex: 0xDC2626), dark: Color(hex: 0xF87171))
@@ -80,11 +88,11 @@ enum Theme {
         case "fun": return (.dynamic(light: Color(hex: 0xEBB800), dark: Color(hex: 0xFFDE3B)), "music.note")
         case "shopping": return (.dynamic(light: Color(hex: 0xD81E80), dark: Color(hex: 0xF0379B)), "bag.fill")
         case "subs": return (.dynamic(light: Color(hex: 0x9A3FEB), dark: Color(hex: 0xA34DFF)), "repeat")
-        case "savings": return (accent, "tray.and.arrow.down.fill")
+        case "savings": return (chart, "tray.and.arrow.down.fill")
         case "pending": return (.dynamic(light: Color(hex: 0xABABB2), dark: Color(hex: 0xC9C9CE)), "clock.fill")
         case "cashout": return (.gray, "banknote.fill")
-        case "friends": return (accent, "person.2.fill")
-        case "income": return (accent, "arrow.down.left")
+        case "friends": return (chart, "person.2.fill")
+        case "income": return (chart, "arrow.down.left")
         default: return (.gray, "square.grid.2x2.fill")
         }
     }
@@ -161,6 +169,11 @@ enum Dates {
     static func date(_ s: String) -> Date? { iso.date(from: String(s.prefix(10))) }
     static func short(_ s: String) -> String { date(s).map { short.string(from: $0) } ?? s }
     static func long(_ s: String) -> String { date(s).map { long.string(from: $0) } ?? s }
+    private static let nameF: DateFormatter = { let f = DateFormatter(); f.dateFormat = "MMMM"; f.locale = Locale(identifier: "en_GB"); return f }()
+    private static let dayF: DateFormatter = { let f = DateFormatter(); f.dateFormat = "d MMMM"; f.locale = Locale(identifier: "en_GB"); return f }()
+    static func shortMonth(_ ym: String) -> String { String(monthName(ym).prefix(3)) }
+    static func monthName(_ ym: String) -> String { iso.date(from: ym + "-01").map { nameF.string(from: $0) } ?? ym }
+    static func dayMonth(_ s: String) -> String { date(s).map { dayF.string(from: $0) } ?? s }
     static func month(_ ym: String) -> String { iso.date(from: ym + "-01").map { monthF.string(from: $0) } ?? ym }
 }
 
@@ -217,7 +230,7 @@ struct MeterFill: Shape {
 /// appears and whenever the value changes.
 struct Meter: View {
     var fraction: Double
-    var tint: Color = Theme.accent
+    var tint: Color = Theme.chart
     var height: CGFloat = 6
     @State private var shown = 0.0
     @State private var revealedOnce = false
@@ -277,19 +290,34 @@ enum Motion {
     static let quick = Animation.snappy(duration: 0.25)
 }
 
-/// "Play animations once" (Settings): numbers count up and cards rise in the first time you see a screen after
-/// opening Aeonic. After that everything is simply there.
+/// Settings → Animations: numbers counting up and cards rising in, every time you open a screen, only the first
+/// time after starting the app, or never. "Never" also stops the app's other animations.
 enum CalmAnimations {
-    static let key = "animateOnce"
-    static var on: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
+    enum Mode: String, CaseIterable, Identifiable {
+        case always, once, never
+        var id: String { rawValue }
+        var title: String { switch self { case .always: "Every time"; case .once: "First time"; case .never: "Never" } }
+    }
+    static let key = "animations"
+    /// Before there were three choices this was a switch; what you'd set then still counts.
+    static var standard: Mode { UserDefaults.standard.object(forKey: "animateOnce") as? Bool == false ? .always : .once }
+    static var mode: Mode { UserDefaults.standard.string(forKey: key).flatMap(Mode.init) ?? standard }
+    static var on: Bool { mode != .always }
+    static var never: Bool { mode == .never }
     nonisolated(unsafe) private static var visited: Set<String> = []
     nonisolated(unsafe) private static var done: Set<String> = []
     nonisolated(unsafe) static var instant = false      // set while a screen you've already seen is being shown
 
     static func opened(_ screen: String) { visited.insert(screen) }
-    static func left(_ screen: String) { done.insert(screen) }
+    static func left(_ screen: String) {
+        // Opening the app again rebuilds its screens; the old ones going away doesn't count as you leaving them.
+        if Date().timeIntervalSince(opened) > 1.5 { done.insert(screen) }
+    }
+    nonisolated(unsafe) private static var opened = Date.distantPast
+    /// You opened the app again after a while: that's a new first time.
+    static func reopened() { opened = Date(); done = []; visited = [] }
     static func leftApp() { done.formUnion(visited) }
-    static func skips(_ screen: String) -> Bool { on && done.contains(screen) }
+    static func skips(_ screen: String) -> Bool { never || (on && done.contains(screen)) }
 }
 
 /// An entrance animation, or no animation at all on a screen you've already seen.

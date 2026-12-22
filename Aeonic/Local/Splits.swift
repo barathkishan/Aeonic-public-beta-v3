@@ -23,6 +23,7 @@ struct BillSplit: Codable, Hashable {
     var createdAt: String
     var note: String?            // added by hand: what it's for
     var lentCash: Bool?          // added by hand: the money came out of your wallet
+    var group: String?           // split in this group, which keeps track of who owes what
 
     /// Money someone owes you that isn't part of a payment.
     var manual: Bool { txId.hasPrefix("owed:") }
@@ -39,12 +40,13 @@ extension LocalEngine {
         return ["total": owedToYou(), "borrows": borrowsJSON(), "splits": all.map { s -> J in
             ["id": s.id, "tx_id": s.txId, "merchant": s.merchant, "category": s.category, "date": s.date, "total": r2(s.total),
              "people": s.people, "owed": s.owed, "paid_back": s.paidBack, "left": s.left, "with": s.with ?? NSNull(),
-             "manual": s.manual, "note": s.note ?? NSNull(), "lent_cash": s.lentCash ?? false]
+             "manual": s.manual, "loose": s.group == nil && !s.manual && s.left > 0, "note": s.note ?? NSNull(), "lent_cash": s.lentCash ?? false,
+             "group": (data.groups ?? []).first { $0.id == s.group && $0.gone != true }?.id ?? NSNull()]
         }]
     }
 
     /// What friends owe you, minus what you owe them. Below zero means you owe more.
-    func owedToYou() -> Double { r2((data.splits ?? []).reduce(0) { $0 + $1.left } - youOwe()) }
+    func owedToYou() -> Double { r2((data.splits ?? []).reduce(0) { $0 + ($1.group == nil ? $1.left : 0) } - youOwe()) }
 
     /// Split a payment, or change how it's split. `owed` is what the others owe in total; without it the bill is split evenly.
     func saveSplit(txId: String, people: Int, owed: Double?, with: String?) throws {
@@ -57,7 +59,8 @@ extension LocalEngine {
         guard o > 0, o <= total else { throw bad("The others can owe at most \(String(format: "€%.2f", total)).") }
         var list = data.splits ?? []
         if let i = list.firstIndex(where: { $0.txId == txId }) {
-            list[i].people = people; list[i].owed = o; list[i].with = with; list[i].total = total
+            if list[i].group != nil { dropGroupBills(splitId: list[i].id) }      // no longer in a group
+            list[i].people = people; list[i].owed = o; list[i].with = with; list[i].total = total; list[i].group = nil
         } else {
             list.append(BillSplit(id: UUID().uuidString.lowercased(), txId: txId, merchant: t.merchant, category: t.category, date: t.date,
                                   total: total, people: people, owed: o, with: with, createdAt: Day.nowStamp()))
@@ -160,5 +163,6 @@ extension LocalEngine {
             taken.insert(t.id)
         }
         data.splits = list
+        updateGroupBills()
     }
 }

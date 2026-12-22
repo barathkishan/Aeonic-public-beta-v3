@@ -35,11 +35,27 @@ enum Prefs {
 @MainActor
 final class AppRouter: ObservableObject {
     static let shared = AppRouter()
+    enum Tab: Hashable { case overview, transactions, budget, groups, cash }
+    @Published var tab = Tab.overview
     @Published var locked = Prefs.on(Prefs.faceID)
     var opening = true                      // until you're in for the first time
+    /// Face ID has just let you in, but iOS still counts the app as covered until its own animation is over.
+    @Published var justUnlocked = false
     @Published var iconMessage = false     // iOS is saying the icon changed: no need to hide your numbers for that
     @Published var quickCash = false
     @Published var recapMonth: String?
+    @Published var invite: Invite?         // a link to a friend's group was opened
+    @Published var group: String?          // show this group
+    @Published var regular = false         // show your regular payments
+    @Published var settings = false
+    /// A page pushed while a sheet closes and the tab changes comes up empty, so the tab goes first.
+    func open(group id: String) {
+        tab = .groups
+        guard group != id else { return }
+        group = nil
+        Task { @MainActor in try? await Task.sleep(for: .milliseconds(450)); if tab == .groups { group = id } }
+    }
+    struct Invite: Identifiable { let link: String; var id: String { link } }
 }
 
 // MARK: Notifications
@@ -237,7 +253,7 @@ final class Shield: ObservableObject {
             guard let w = window else { return }
             UIView.animate(withDuration: 0.35, delay: 0, options: .curveEaseOut) {
                 w.alpha = 0
-                if opening && !UIAccessibility.isReduceMotionEnabled { w.transform = CGAffineTransform(scaleX: 1.18, y: 1.18) }     // you go in through the lock
+                if opening && !UIAccessibility.isReduceMotionEnabled && !CalmAnimations.never { w.transform = CGAffineTransform(scaleX: 1.18, y: 1.18) }     // you go in through the lock
             } completion: { _ in
                 if self.cover == .none { w.isHidden = true; self.window = nil }
             }
@@ -426,7 +442,7 @@ struct RecapView: View {
                     Text("\(r.kept)").font(.system(size: 64, weight: .bold, design: .rounded))
                     Text("of \(r.budgeted) kept").font(.title2.weight(.semibold))
                 }.appear(1)
-                Meter(fraction: Double(r.kept) / Double(max(1, r.budgeted)), tint: Theme.brandLight, height: 10).appear(2)
+                Meter(fraction: Double(r.kept) / Double(max(1, r.budgeted)), tint: Color(hex: 0x1FD3BE), height: 10).appear(2)
                 if r.over.isEmpty {
                     Text("Every category stayed within budget. Brilliant.").font(.headline).appear(3)
                 } else {

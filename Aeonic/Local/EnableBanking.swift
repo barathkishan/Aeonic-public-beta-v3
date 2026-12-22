@@ -257,6 +257,10 @@ extension LocalEngine {
             data.transactions[i].id = moved(data.transactions[i].id)
         }
         for i in (data.splits ?? []).indices { data.splits![i].txId = moved(data.splits![i].txId) }
+        for i in (data.groups ?? []).indices {
+            for j in data.groups![i].payments.indices { data.groups![i].payments[j].txId = data.groups![i].payments[j].txId.map(moved) }
+            data.groups![i].notFor = data.groups![i].notFor?.map(moved)
+        }
         if let p = data.storePicks { data.storePicks = Dictionary(p.map { (moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }) }
         if let p = data.categoryPicks { data.categoryPicks = Dictionary(p.map { (moved($0.key), $0.value) }, uniquingKeysWith: { a, _ in a }) }
         data.settings.unalertedTx = data.settings.unalertedTx?.map(moved)
@@ -290,7 +294,7 @@ extension LocalEngine {
             // paid it: show it under that name until the bank books it with the real text.
             let day = (t["booking_date"] as? String) ?? Day.today
             if out, let sub = recurring().first(where: { s in
-                guard (s["category"] as? String) == "subs", let m = s["monthly"] as? Double, let last = s["last"] as? String else { return false }
+                guard (s["category"] as? String) == "subs", s["every"] as? String == "month", let m = s["amount"] as? Double, let last = s["last"] as? String else { return false }
                 return abs(m - amt) <= 0.02 * m && day >= Day.add(last, days: 25) && day <= Day.add(last, days: 37)
             }) {
                 hint = sub["merchant"] as? String

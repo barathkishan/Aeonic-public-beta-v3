@@ -300,7 +300,12 @@ extension LocalEngine {
             return AskAnswer(text: "You have \(eur(bal)) in the bank and \(eur(cash)) in cash: \(eur(bal + cash)) in total.")
 
         case .owed:
-            return AskAnswer(text: "Aeonic doesn't keep track of who owes whom. You can still split a bill: tap it in Transactions, and only your part counts as your spending.")
+            let open = (data.groups ?? []).filter { $0.gone != true }.flatMap { g in g.debts().filter { $0.from == g.me || $0.to == g.me }.map { (g, $0) } }
+            guard !open.isEmpty else { return AskAnswer(text: "Nobody owes you anything, and you don't owe anyone. To share a bill, tap it in Transactions and choose a group.") }
+            let back = r2(open.filter { $0.1.to == $0.0.me }.reduce(0) { $0 + $1.1.amount }), owe = r2(open.filter { $0.1.from == $0.0.me }.reduce(0) { $0 + $1.1.amount })
+            let said = [back > 0 ? "you get back \(eur(back))" : nil, owe > 0 ? "you owe \(eur(owe))" : nil].compactMap { $0 }.joined(separator: " and ")
+            return AskAnswer(text: said.prefix(1).uppercased() + said.dropFirst() + ".", rows: open.map { g, d in
+                AskRow(title: g.name(d.from == g.me ? d.to : d.from), detail: "\(d.to == g.me ? "owes you" : "you owe"), \(g.name)", amount: d.to == g.me ? d.amount : -d.amount, category: "friends") })
 
         case .regular:
             let subs = p.category == "subs"
@@ -308,7 +313,8 @@ extension LocalEngine {
             guard !list.isEmpty else { return AskAnswer(text: "I haven't found any \(subs ? "subscriptions" : "regular payments") that repeat every month yet.") }
             let total = eur(list.reduce(0) { $0 + ($1["monthly"] as? Double ?? 0) })
             var a = AskAnswer(text: "Your \(subs ? "subscriptions" : "regular payments") come to about \(total) a month.")
-            a.rows = list.prefix(6).map { AskRow(title: $0["merchant"] as? String ?? "", detail: "a month", amount: $0["monthly"] as? Double ?? 0, store: $0["merchant"] as? String, category: $0["category"] as? String ?? "other") }
+            let how = ["week": "every week", "two_weeks": "every 2 weeks", "month": "every month", "quarter": "every 3 months", "half_year": "every 6 months", "year": "every year"]
+            a.rows = list.sorted { ($0["next"] as? String ?? "") < ($1["next"] as? String ?? "") }.prefix(8).map { AskRow(title: $0["merchant"] as? String ?? "", detail: "\(how[$0["every"] as? String ?? ""] ?? ""), next on \(Day.said($0["next"] as? String ?? ""))", amount: $0["amount"] as? Double ?? 0, store: $0["merchant"] as? String, category: $0["category"] as? String ?? "other") }
             return a
 
         case .tips:

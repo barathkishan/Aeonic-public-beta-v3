@@ -270,10 +270,12 @@ final class AppModel: ObservableObject {
         let current = AppModel.monthString(Date())
         guard let t = awaySince, Date().timeIntervalSince(t) > 15 || month != current else { return }
         month = current
+        CalmAnimations.reopened()
         freshStart += 1
     }
 
     func openedSync() async {
+        Task { await syncGroups() }
         guard let engine, isPaired, online, working, await engine.syncIsDue(minAge: 30 * 60) else { return }
         isSyncing = true
         let synced = (try? await shielded { await engine.syncIfDue(minAge: 30 * 60, userPresent: true) }) ?? false
@@ -284,8 +286,21 @@ final class AppModel: ObservableObject {
     /// Background time from iOS (no one is looking): at most every 6 hours, within the bank's limit.
     func syncIfDue() async {
         guard let engine, isPaired else { return }
+        await syncGroups()
         let synced = (try? await shielded { await engine.syncIfDue() }) ?? false
         if synced { await postAlerts(); await refresh() }
+    }
+
+    /// What friends added to your groups comes in, what you did goes out.
+    func syncGroups() async {
+        guard let engine, isPaired, online, GroupServer.current != nil else { return }
+        let shared = await engine.sharesGroups
+        UserDefaults.standard.set(shared, forKey: "groupsShared")
+        guard shared, let r = try? await shielded({ await engine.syncGroups() }) else { return }
+        if r.changed { await refresh() }
+        guard !r.news.isEmpty else { return }
+        if UIApplication.shared.applicationState == .active { message = r.news.count == 1 ? r.news[0] : "\(r.news.count) changes in your groups" }
+        else { for n in r.news.prefix(5) { Notifications.post(id: "group:" + UUID().uuidString, title: "Groups", body: n) } }
     }
 
     /// Runs bank work in its own task, so it isn't cut off when the screen that started it redraws
@@ -339,7 +354,7 @@ final class AppModel: ObservableObject {
             let fresh: AppState = try await api.get("api/state", query: ["month": month])
             state = fresh; lastUpdated = Date()
             if isOffline { isOffline = false }
-            if let engine { Task { await WidgetBridge.update(engine) } }
+            if let engine { Task { await WidgetBridge.update(engine); if await engine.groupsWaiting { await syncGroups() } } }    // friends get your change
             #else
             let stateData = try await api.raw("GET", "api/state", query: ["month": month])
             let planData = try await api.raw("GET", "api/plan")

@@ -58,32 +58,6 @@ extension LocalEngine {
         return out
     }
 
-    /// Stores you pay roughly the same amount every month (subscriptions, contracts).
-    func recurring(_ today: String = Day.today) -> [J] {
-        let rows = listTx(Day.add(today, days: -100), today)
-        var byStore: [String: [Tx]] = [:]
-        var order: [String] = []
-        for t in rows where t.paid < 0 && !t.pending && t.merchant != "Card payment" && (["housing", "phone", "subs", "insurance", "health", "uni", "other"].contains(t.category)
-                                             || Categorize.kindOfStore[t.merchant] == "sub") {
-            if byStore[t.merchant] == nil { order.append(t.merchant) }
-            byStore[t.merchant, default: []].append(t)
-        }
-        var found: [J] = []
-        for store in order {
-            let ts = byStore[store]!
-            if store.lowercased().contains("fee") { continue }  // bank or ATM fees repeat, but aren't subscriptions
-            let months = Set(ts.map(\.month))
-            let amts = ts.map { -$0.paid }
-            let avg = mean(amts)
-            let steady = (amts.max()! - amts.min()!) <= max(1.0, 0.15 * avg)
-            let isSub = Categorize.kindOfStore[store] == "sub"
-            if (months.count >= 2 && steady && ts.count <= months.count + 1) || (isSub && steady) {
-                found.append(["merchant": store, "monthly": r2(avg), "category": ts[0].category, "last": ts.map(\.date).max()!])
-            }
-        }
-        return found.sorted { ($0["monthly"] as! Double) > ($1["monthly"] as! Double) }
-    }
-
     /// Specific, numbers-first tips for one week, plus month-to-date pace.
     func advice(_ start: String, _ end: String, today: String = Day.today) -> [J] {
         let rows = listTx(start, end)

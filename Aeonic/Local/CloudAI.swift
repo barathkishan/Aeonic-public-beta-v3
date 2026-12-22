@@ -225,9 +225,9 @@ extension LocalEngine {
         }
         let reg = recurring(today).map { r -> String in
             let n = r["merchant"] as? String ?? "", c = r["category"] as? String ?? "other"
-            return "\(known(n) ? n : label(c)) \(eur(r["monthly"] as? Double ?? 0))"
+            return "\(known(n) ? n : label(c)) \(eur(r["amount"] as? Double ?? 0)) every \((r["every"] as? String ?? "month").replacingOccurrences(of: "_", with: " ")), next on \(r["next"] as? String ?? "")"
         }
-        if !reg.isEmpty { out.append("\nRegular monthly payments: " + reg.joined(separator: ", ") + ".") }
+        if !reg.isEmpty { out.append("\nRegular payments: " + reg.joined(separator: ", ") + ".") }
         return out.joined(separator: "\n")
     }
 }

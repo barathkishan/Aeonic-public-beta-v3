@@ -3,6 +3,14 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
+/// Alerts, menus and text cursors are drawn by iOS, which takes the colour from the window.
+@MainActor
+enum SystemTint {
+    static func apply() {
+        for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows) { w.tintColor = UIColor(Theme.accent) }
+    }
+}
+
 /// Keeps the app icon and the widgets in the scheme you chose.
 @MainActor
 enum AppIcon {
@@ -51,7 +59,7 @@ struct ColoursView: View {
                 }
                 .padding(16)
                 .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.radius, style: .continuous))
-                Text("The app icon changes too, and iOS tells you so. A colour from “Any colour” gets the closest icon. Category colours stay the same.")
+                Text("The app icon changes too, and iOS tells you so. A colour from “Any colour” gets the closest icon. Graphs and categories keep their colours in every theme.")
                     .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 4)
             }
             .padding(16)
@@ -71,6 +79,7 @@ struct ColoursView: View {
 
     private func use(_ p: Palette) {
         Palette.use(p)
+        SystemTint.apply()
         withAnimation(Motion.spring) { chosen = p.id }
         if Self.hex(any) != p.main { any = Color(hex: p.main) }
     }
@@ -88,12 +97,12 @@ struct ColoursView: View {
             AeonicLogo(ground: Theme.card).frame(width: 84, height: 84).id(chosen)
             VStack(alignment: .leading, spacing: 10) {
                 Text(now.name).font(.title2.weight(.bold))
-                HStack(alignment: .bottom, spacing: 5) {
-                    ForEach(Array([0.4, 0.72, 0.3, 0.9, 0.6].enumerated()), id: \.offset) { i, h in
-                        RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Theme.accent.opacity(i == 4 ? 1 : 0.28)).frame(height: 38 * h)
-                    }
+                HStack(spacing: 8) {
+                    Text("Button").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.onAccent)
+                        .padding(.horizontal, 14).frame(height: 34).background(Theme.accent, in: Capsule())
+                    Image(systemName: "sparkles").font(.body.weight(.semibold)).foregroundStyle(Theme.accent)
+                        .frame(width: 34, height: 34).background(Theme.cardRaised, in: Circle())
                 }
-                .frame(height: 38, alignment: .bottom)
             }
         }
         .padding(18).frame(maxWidth: .infinity)

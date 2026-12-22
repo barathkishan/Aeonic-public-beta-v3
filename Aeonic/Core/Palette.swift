@@ -12,8 +12,8 @@ struct Palette: Identifiable, Equatable {
     let main: UInt32
     let deep: UInt32
     var icon: String?           // the matching app icon; nil is the one the app comes with
-    var card: UInt32 = 0x161618     // cards in dark mode, and the tone above them
-    var raised: UInt32 = 0x27272A
+    /// What the cards are tinted with in dark mode; normally the main colour. Every scheme tints them equally.
+    var tone: UInt32?
 
     static let all = [
         Palette(id: "mint", name: "Mint", light: 0xFFFFFF, main: 0x3FE0A2, deep: 0x575F5B, icon: nil),
@@ -65,6 +65,14 @@ struct Palette: Identifiable, Equatable {
         for _ in 0..<60 where contrast(hex(v), ground) < 4.6 { v = v.map { $0 + (aim - $0) * 0.05 } }
         return hex(v)
     }
+    static func mix(_ a: UInt32, _ b: UInt32, _ part: Double) -> UInt32 { hex(zip(parts(a), parts(b)).map { $0 + ($1 - $0) * part }) }
+    /// A tinted dark surface that's never brighter than `upTo`, so cards are equally dark in every scheme.
+    static func surface(_ base: UInt32, _ tone: UInt32, _ part: Double, upTo: Double) -> UInt32 {
+        var v = parts(mix(base, tone, part))
+        for _ in 0..<60 where luminance(hex(v)) > upTo { v = v.map { $0 * 0.97 } }
+        return hex(v)
+    }
+    static func vivid(_ h: UInt32) -> Bool { hue(h).vivid > 0.25 }
     private static func hue(_ h: UInt32) -> (hue: Double, vivid: Double) {
         let v = parts(h), hi = v.max()!, d = hi - v.min()!
         guard d > 0 else { return (0, 0) }
@@ -86,7 +94,7 @@ struct Palette: Identifiable, Equatable {
 /// A scheme's colours, worked out once for dark and light mode.
 struct Shades {
     let palette: Palette
-    let card: Color, raised: Color
+    let card: Color, raised: Color, second: Color
     let accent: Color, onAccent: Color, logoLight: Color, logoDeep: Color, bright: Color, dark: Color
     init(_ p: Palette) {
         palette = p
@@ -95,8 +103,12 @@ struct Shades {
         onAccent = .dynamic(light: .white, dark: Palette.luminance(onBlack) > 0.18 ? .black : .white)
         logoLight = .dynamic(light: .black, dark: Color(hex: p.light))
         logoDeep = Color(hex: p.deep)
-        card = .dynamic(light: .white, dark: Color(hex: p.card))
-        raised = .dynamic(light: Color(hex: 0xF0F0F3), dark: Color(hex: p.raised))
+        card = .dynamic(light: .white, dark: Color(hex: Palette.surface(0x131316, p.tone ?? p.main, 0.09, upTo: 0.0105)))
+        raised = .dynamic(light: Color(hex: 0xF0F0F3), dark: Color(hex: Palette.surface(0x242428, p.tone ?? p.main, 0.15, upTo: 0.028)))
+        // A real second colour if the scheme has one, otherwise a paler (or greyer) version of the first.
+        let twin = Palette.vivid(p.deep) || !Palette.vivid(p.main)
+        second = .dynamic(light: Color(hex: twin ? Palette.readable(p.deep, on: 0xFFFFFF) : Palette.mix(onWhite, 0xFFFFFF, 0.4)),
+                          dark: Color(hex: twin ? Palette.readable(p.deep, on: 0) : Palette.mix(onBlack, 0xFFFFFF, 0.55)))
         bright = Color(hex: onBlack); dark = Color(hex: onWhite)
     }
 }

@@ -130,16 +130,52 @@ struct CreatePasscode: View {
     }
 }
 
+/// One Face ID check. It starts while the logo is still being drawn, and the lock screen takes over from there.
+@MainActor
+final class FaceGate: ObservableObject {
+    enum State { case idle, asking, passed, failed, interrupted }
+    static let shared = FaceGate()
+    @Published private(set) var state = State.idle
+    private var context: LAContext?
+    private var round = 0           // which check is running
+
+    func ask() {
+        guard state != .asking else { return }
+        let ctx = LAContext()
+        ctx.localizedFallbackTitle = ""         // Aeonic's own passcode screen comes next
+        guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { state = .failed; return }
+        context = ctx
+        round += 1
+        let mine = round
+        state = .asking
+        ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your budget") { ok, error in
+            Task { @MainActor in
+                guard self.round == mine, self.context != nil else { return }          // you left the app: an old answer never counts
+                self.context = nil
+                if ok { self.state = .passed; return }
+                switch (error as? LAError)?.code {
+                case .systemCancel, .appCancel, .notInteractive: self.state = .interrupted      // a call, or leaving the app
+                default: self.state = .failed
+                }
+            }
+        }
+    }
+    /// Forgets the last answer. Called when it's been used, and whenever the app locks again.
+    func reset() { context?.invalidate(); context = nil; state = .idle }
+}
+
 /// Covers the app until you unlock it: one Face ID try, then the passcode.
 struct LockScreen: View {
     enum Stage { case face, code, create }
     @ObservedObject var router = AppRouter.shared
+    @ObservedObject private var gate = FaceGate.shared
     @State private var stage = Stage.face
     @State private var fails = AppPasscode.fails
     @State private var busy = false
     @State private var asked = false            // Face ID asks by itself once
     @State private var noPhonePasscode = false
     @State private var ready = false            // the button comes in once the logo has settled
+    @State private var needed = false           // the button only shows if Face ID didn't do it by itself
     @State private var whole = AppRouter.shared.opening   // straight after launch the maker credit fades out here
     private var blocked: Bool { fails >= AppPasscode.maxFails }
 
@@ -159,11 +195,11 @@ struct LockScreen: View {
                     ZStack(alignment: .bottom) {
                         if whole { ParallaxCredit(moves: false).padding(.bottom, LaunchLayout.credit).opacity(ready ? 0 : 1) }
                         Button { faceID() } label: { Label("Unlock with Face ID", systemImage: "faceid") }
-                            .buttonStyle(.ink).disabled(busy).padding(.bottom, 36).opacity(ready ? 1 : 0)
+                            .buttonStyle(.ink).disabled(busy || gate.state == .asking).padding(.bottom, 36).opacity(ready && needed ? 1 : 0)
                     }
                 }
                 .transition(.opacity)
-                .task { try? await Task.sleep(for: .seconds(0.25)); withAnimation(.easeOut(duration: 0.3)) { ready = true } }
+                .task { try? await Task.sleep(for: .seconds(0.25)); withAnimation(.easeOut(duration: 0.3)) { ready = true }; try? await Task.sleep(for: .seconds(6)); if !Task.isCancelled { withAnimation { needed = true } } }
             case .code:
                 VStack(spacing: 22) {
                     PasscodePad(title: "Enter your passcode", message: codeMessage, warn: fails > 0, faceID: blocked ? nil : { faceID() }) { code in
@@ -190,6 +226,7 @@ struct LockScreen: View {
         .background(Theme.bg.ignoresSafeArea())
         .animation(Motion.spring, value: stage)
         .onAppear { askOnce() }
+        .onChange(of: gate.state, initial: true) { _, now in answered(now) }
         // Locked while you were away: Face ID can only ask once the app is in front again.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in askOnce() }
         // Only for an iPhone without a passcode: too many wrong codes means a minute's wait.
@@ -209,7 +246,16 @@ struct LockScreen: View {
     private func askOnce() {
         guard !asked, UIApplication.shared.applicationState == .active else { return }
         asked = true
-        faceID()
+        if gate.state == .idle { gate.ask() }       // otherwise it's already running, or done, from the launch screen
+    }
+
+    private func answered(_ s: FaceGate.State) {
+        switch s {
+        case .passed: gate.reset(); open()
+        case .failed: asked = true; needed = true; gate.reset(); usePasscode()
+        case .interrupted: needed = true; gate.reset()
+        case .idle, .asking: break
+        }
     }
 
     /// Unlocks. The first time, you choose a passcode before going in.
@@ -221,6 +267,7 @@ struct LockScreen: View {
 
     private func unlock() {
         router.opening = false
+        router.justUnlocked = UIApplication.shared.applicationState != .active
         withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { router.locked = false }
     }
 
@@ -228,22 +275,7 @@ struct LockScreen: View {
         if AppPasscode.isSet { stage = .code } else { phonePasscode() }
     }
 
-    private func faceID() {
-        let ctx = LAContext()
-        ctx.localizedFallbackTitle = ""         // Aeonic's own passcode screen comes next
-        guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else { usePasscode(); return }
-        busy = true
-        ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: "Unlock your budget") { ok, error in
-            Task { @MainActor in
-                busy = false
-                if ok { open(); return }
-                switch (error as? LAError)?.code {
-                case .systemCancel, .appCancel, .notInteractive: break      // interrupted by a call or leaving the app
-                default: usePasscode()
-                }
-            }
-        }
-    }
+    private func faceID() { gate.ask() }
 
     /// The iPhone's passcode, on Apple's screen: for a forgotten Aeonic passcode, or before you've made one.
     private func phonePasscode() {

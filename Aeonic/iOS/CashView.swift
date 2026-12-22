@@ -50,8 +50,8 @@ struct CashView: View {
             }
             RollingMoney(value: cash?.balance ?? 0).font(.system(size: 48, weight: .bold, design: .rounded))
             HStack(spacing: 8) {
-                stat("Withdrawn", cash?.withdrawn ?? 0, "arrow.down.circle.fill", Theme.sky)
-                stat("Spent in cash", cash?.spent ?? 0, "cart.fill", Theme.orange)
+                stat("Withdrawn", cash?.withdrawn ?? 0, "arrow.down.circle.fill", Theme.accent)
+                stat("Spent in cash", cash?.spent ?? 0, "cart.fill", Theme.second)
             }
             Text("This month · ATM withdrawals add to your wallet, cash you log takes from it.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -78,9 +78,9 @@ struct CashView: View {
 
     var actions: some View {
         HStack(spacing: 10) {
-            action("Spent", "minus.circle.fill", Theme.orange) { router.quickCash = true }
+            action("Spent", "minus.circle.fill", Theme.second) { router.quickCash = true }
             action("Got cash", "plus.circle.fill", Theme.accent) { sheet = .got }
-            action("Count it", "hand.raised.fingers.spread.fill", Theme.violet) { sheet = .count }
+            action("Count it", "hand.raised.fingers.spread.fill", Theme.second) { sheet = .count }
         }
     }
 
@@ -123,7 +123,7 @@ struct CashView: View {
             } else {
                 VStack(spacing: 0) {
                     ForEach(history) { t in
-                        CashRow(t: t, label: model.state?.label(for: t.category) ?? t.category)
+                        CashRow(t: t, label: t.source == "group" ? "settled in \(t.splitGroup ?? "")" : model.state?.label(for: t.category) ?? t.category)
                             .contextMenu {
                                 if t.source == "cash" {
                                     Button(role: .destructive) { Task { await delete(t) } } label: { Label("Delete", systemImage: "trash") }
@@ -139,12 +139,20 @@ struct CashView: View {
 
     func load() async {
         let all: [Transaction] = (try? await model.api.get("api/transactions", query: ["month": Self.thisMonth])) ?? []
-        let rows = all.filter { $0.source == "cash" || $0.category == "cashout" }
+        // Cash you gave or got to settle up in a group moves your wallet too.
+        let groups: [GroupInfo] = (try? await model.api.get("api/groups")) ?? []
+        let settled = groups.flatMap { g in
+            g.payments.filter { $0.cash && $0.date.hasPrefix(Self.thisMonth) }.map { p in
+                Transaction(id: p.id, date: p.date, amount: p.to == g.me ? p.amount : -p.amount, rawName: "", merchant: p.to == g.me ? "\(g.name(p.from)) paid you" : "You paid \(g.name(p.to))",
+                            source: "group", pending: 0, category: "friends", splitGroup: g.name)
+            }
+        }
+        let rows = (all.filter { $0.source == "cash" || $0.category == "cashout" } + settled).sorted { $0.date > $1.date }
         withAnimation(Motion.spring) { history = rows }
     }
 
     func delete(_ t: Transaction) async {
-        await model.perform("Deleted \(Money.format(-t.amount)) cash") {
+        await model.perform("Deleted \(Money.format(-(t.fullAmount ?? t.amount))) cash") {
             let _: OK = try await model.api.send("DELETE", "api/transactions/\(t.id)")
         }
         await load()
@@ -160,9 +168,9 @@ struct CashRow: View {
             // The shop's logo, or the bank's for an ATM, as in Transactions.
             if (atm || t.amount > 0) && StoreLogos.image(store: t.merchant, raw: t.rawName) == nil {
                 Image(systemName: atm ? "building.columns.fill" : "plus")
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(atm ? Theme.sky : Theme.accent)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(atm ? Theme.second : Theme.accent)
                     .frame(width: 36, height: 36)
-                    .background((atm ? Theme.sky : Theme.accent).opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .background((atm ? Theme.second : Theme.accent).opacity(0.16), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             } else {
                 StoreMark(store: t.merchant, raw: t.rawName, category: t.category, size: 36)
             }
@@ -172,7 +180,7 @@ struct CashRow: View {
             }
             Spacer(minLength: 8)
             // ATM: money into the wallet, so show it as a plus.
-            Text((atm || t.amount > 0 ? "+" : "−") + Money.format(abs(t.amount)))
+            Text((atm || t.amount > 0 ? "+" : "−") + Money.format(abs(t.fullAmount ?? t.amount)))
                 .font(.subheadline.weight(.semibold)).monospacedDigit()
                 .foregroundStyle(atm || t.amount > 0 ? Theme.accent : .primary)
         }

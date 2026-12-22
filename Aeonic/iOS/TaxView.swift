@@ -26,7 +26,7 @@ struct TaxView: View {
                         Text("Tax for \(String(TaxEstimate.year))").font(.subheadline.weight(.medium)).foregroundStyle(.secondary)
                         Spacer()
                         Text("BETA").font(.caption2.weight(.bold)).padding(.horizontal, 7).padding(.vertical, 3)
-                            .foregroundStyle(Theme.orange).background(Theme.orange.opacity(0.16), in: Capsule())
+                            .foregroundStyle(Theme.accent).background(Theme.accent.opacity(0.16), in: Capsule())
                     }
                     RollingMoney(value: e.totalTax).font(.system(size: 40, weight: .bold, design: .rounded))
                     Text(e.gross == 0 ? "Enter your gross pay below to see an estimate." : e.isMinijob ? "A minijob up to €\(Int(TaxEstimate.minijobLimit)) a month: your employer pays a flat tax, so you pay none."

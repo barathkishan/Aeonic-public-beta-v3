@@ -13,7 +13,7 @@ extension LocalEngine {
         if joined.hasPrefix("api/reports/") && joined.hasSuffix("/coach") {
             route = "api/reports/:id/coach"
         } else if joined != "api/reports/current" {
-            for pre in ["api/transactions/", "api/goals/", "api/eb/accounts/", "api/reports/", "api/splits/", "api/borrows/", "api/categories/"] where joined.hasPrefix(pre) && joined.count > pre.count {
+            for pre in ["api/transactions/", "api/goals/", "api/eb/accounts/", "api/reports/", "api/splits/", "api/borrows/", "api/categories/", "api/groups/"] where joined.hasPrefix(pre) && joined.count > pre.count {
                 route = pre + ":id"; id = String(joined.dropFirst(pre.count)); break
             }
         }
@@ -48,7 +48,8 @@ extension LocalEngine {
             data.transactions[i].categoryOverride = cat
             try commit(); result = ok()
         case ("DELETE", "api/transactions/:id"):
-            dropBorrow(id)
+            if let g = data.groups?.first(where: { $0.share != nil && $0.gone != true && $0.expenses.contains { $0.txId == id } }) { throw fail("This is a bill in \(g.name), for everyone. Remove it there.") }
+            dropBorrow(id); dropGroupBills(txId: id)
             data.transactions.removeAll { $0.id == id }
             for s in (data.splits ?? []).filter({ $0.txId == id }) { dropSplit(s.id) }
             try commit(); result = ok()
@@ -94,6 +95,37 @@ extension LocalEngine {
             }
             result = ok()
         case ("DELETE", "api/splits/:id"): try removeSplit(id); result = ok()
+        case ("GET", "api/groups"): result = groupsJSON()
+        case ("POST", "api/groups"):
+            result = ["id": try addGroup(name: (b["name"] as? String) ?? "", people: (b["people"] as? [String]) ?? [])]
+        case ("POST", "api/groups/:id"):
+            switch id {
+            case "sync": let r = await syncGroups(); result = ["news": r.news, "changed": r.changed, "error": (r.error ?? NSNull()) as Any]
+            case "look": result = try await lookAtLink((b["link"] as? String) ?? "")
+            case "join": result = ["id": try await joinGroup((b["link"] as? String) ?? "", member: b["member"] as? String, name: (b["name"] as? String) ?? "")]
+            default:
+                if b["action"] as? String == "unshare" { try await unshareGroup(id); result = ok() }
+                else { result = ["link": try await shareGroup(id, name: (b["name"] as? String) ?? "")] }
+            }
+        case ("PATCH", "api/groups/:id"):
+            let w = b["weights"] as? [String: Int], a = b["amounts"] as? [String: Double], day = (b["date"] as? String) ?? Day.today
+            switch b["action"] as? String {
+            case "split": try splitInGroup(id, txId: (b["tx_id"] as? String) ?? "", weights: w, amounts: a)
+            case "expense":
+                try saveGroupExpense(id, id: b["expense"] as? String, title: (b["title"] as? String) ?? "", category: (b["category"] as? String) ?? "",
+                                     total: (b["total"] as? Double) ?? 0, date: day, payer: (b["payer"] as? String) ?? "", weights: w, amounts: a)
+            case "remove_expense": try removeGroupExpense(id, (b["expense"] as? String) ?? "")
+            case "settle":
+                try settleGroup(id, from: (b["from"] as? String) ?? "", to: (b["to"] as? String) ?? "", amount: (b["amount"] as? Double) ?? 0, date: day,
+                                cash: (b["cash"] as? Bool) ?? false, txId: b["tx_id"] as? String)
+            case "undo": try undoGroupPayment(id, (b["payment"] as? String) ?? "")
+            case "not_for": try notForGroup(id, txId: (b["tx_id"] as? String) ?? "")
+            default:
+                let who = b["member"] as? String
+                try editGroup(id, name: b["name"] as? String, add: b["add"] as? String, rename: who.flatMap { m in (b["rename"] as? String).map { (m, $0) } }, remove: b["remove"] as? String)
+            }
+            result = ok()
+        case ("DELETE", "api/groups/:id"): try removeGroup(id); result = ok()
         case ("GET", "api/stores"):
             let days = Int(query["days"] ?? "30") ?? 30
             let end = Day.today, start = Day.add(end, days: -days + 1)
@@ -109,6 +141,15 @@ extension LocalEngine {
             }
             try commit(); result = ok()
         case ("GET", "api/recurring"): result = recurring()
+        case ("GET", "api/regular"): result = regularsJSON()
+        case ("POST", "api/regular"):
+            switch b["action"] as? String {
+            case "remove": try removeRegular((b["id"] as? String) ?? "")
+            case "restore": try restoreRegulars()
+            default:
+                try saveRegular(b["id"] as? String, name: b["name"] as? String, category: b["category"] as? String, amount: b["amount"] as? Double, every: b["every"] as? String, next: b["next"] as? String)
+            }
+            result = ok()
         case ("GET", "api/months"): result = monthTotals()
         case ("GET", "api/recap"):
             let last = String(Day.add(Day.monthBounds(String(Day.today.prefix(7))).0, days: -1).prefix(7))
@@ -216,7 +257,7 @@ extension LocalEngine {
         return out
     }
 
-    /// Everything on this phone as one file, for a backup.
+    /// Everything on this phone as one file, for your own backup (Settings → Export backup).
     func exportBackup() throws -> Data {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]

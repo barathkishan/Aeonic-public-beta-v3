@@ -18,6 +18,30 @@ struct Outlook: Sendable {
     var free: Double { r2(money - billTotal - toSave) }
 }
 
+/// Your bank balance on the day you were last paid.
+struct PaydayBalance: Sendable, Equatable {
+    let amount: Double, date: String, payday: Bool
+    var billsPaid = 0.0         // bills and savings that have left your account since
+}
+
+/// How your balance compares with spending evenly until payday. Bills and savings are kept apart, so paying your rent
+/// never makes you look behind.
+struct Pace: Sendable, Equatable {
+    let aside: Double           // still needed for bills and savings
+    let expected: Double        // what you'd have now, spending evenly
+    let ahead: Double           // below zero: behind
+    let behind: Bool            // enough to worry about, not just a few euros
+
+    /// `left` of `total` days still to go, today included.
+    init(balance: Double, start: PaydayBalance, aside: Double, left: Int, total: Int) {
+        let toSpend = max(0, start.amount - start.billsPaid - aside)
+        self.aside = aside
+        expected = r2(aside + toSpend * Double(min(left, total)) / Double(max(1, total)))
+        ahead = r2(balance - expected)
+        behind = ahead < -max(10, start.amount * 0.02)
+    }
+}
+
 /// A typical month of yours, and how to get a fixed amount out of it.
 struct SavingPlan: Sendable {
     struct Cut: Sendable { let category: String; let now: Double; let limit: Double; var saved: Double { r2(now - limit) } }
@@ -35,16 +59,39 @@ extension LocalEngine {
         return min(m + "-" + d.suffix(2), Day.monthBounds(m).1)
     }
 
+    /// Regular pay: the same sender in at least two of the last months.
+    private func lastPayday(_ today: String) -> String? {
+        Dictionary(grouping: listTx(Day.add(today, days: -100), today).filter { $0.category == "income" && $0.amount >= 100 }, by: \.merchant)
+            .filter { Set($0.value.map(\.month)).count >= 2 }.max { $0.value[0].amount < $1.value[0].amount }?.value.map(\.date).max()
+    }
+
+    /// What was in the bank at the end of the day you were last paid; without regular pay, on the 1st of this month.
+    /// Worked back from today's balance through everything your bank reported since. Cash stays out of it.
+    func paydayBalance(_ today: String = Day.today) -> PaydayBalance? {
+        let balances = data.ebAccounts.compactMap(\.balance)
+        guard !balances.isEmpty else { return nil }
+        let pay = lastPayday(today), day = pay ?? String(today.prefix(7)) + "-01"
+        let bank = allTx().filter { $0.source == "enablebanking" }
+        // Nothing from that long ago: the sum would be a guess.
+        guard let first = bank.map(\.date).min(), first <= day else { return nil }
+        let since = bank.filter { $0.date > day && $0.date <= today && (!$0.pending || balanceCountsPending) }.reduce(0) { $0 + $1.paid }
+        let bills = bank.filter { $0.date > day && $0.date <= today && !$0.pending && (Spending.isBill($0.category) || $0.category == "savings") }.reduce(0) { $0 - $1.paid }
+        return PaydayBalance(amount: r2(balances.reduce(0, +) - since), date: day, payday: pay != nil, billsPaid: r2(max(0, bills)))
+    }
+
+    /// Some banks report a balance that already has unbooked payments taken off.
+    private var balanceCountsPending: Bool {
+        !data.ebAccounts.isEmpty && data.ebAccounts.allSatisfy { ["XPCD", "ITAV", "CLAV"].contains($0.balanceType ?? "") }
+    }
+
     func outlook(_ today: String = Day.today) -> Outlook {
         var o = Outlook()
         let balances = data.ebAccounts.compactMap(\.balance)
         o.bank = balances.isEmpty ? nil : r2(balances.reduce(0, +))
         o.cash = r2(walletBalance())
 
-        // Regular pay: the same sender in at least two of the last months. The next one is a month after the last.
-        let pay = Dictionary(grouping: listTx(Day.add(today, days: -100), today).filter { $0.category == "income" && $0.amount >= 100 }, by: \.merchant)
-            .filter { Set($0.value.map(\.month)).count >= 2 }.max { $0.value[0].amount < $1.value[0].amount }
-        if let last = pay?.value.map(\.date).max() {
+        // The next pay is a month after the last.
+        if let last = lastPayday(today) {
             let next = nextMonth(last)
             if next > today { o.payday = next } else if Day.between(next, today) <= 10 { o.payday = Day.add(today, days: 1) }     // due any day now
         }
@@ -52,13 +99,15 @@ extension LocalEngine {
         o.days = max(1, Day.between(today, end) + 1)
 
         // A bill that has just left your account but isn't booked yet isn't still to come, if your balance already counts it.
-        let counted = !data.ebAccounts.isEmpty && data.ebAccounts.allSatisfy { ["XPCD", "ITAV", "CLAV"].contains($0.balanceType ?? "") }
-        let unbooked = counted ? listTx(Day.add(today, days: -10), today).filter { $0.pending && $0.paid < 0 }.map { -$0.paid } : []
-        for r in recurring(today) {
-            guard let last = r["last"] as? String, let amount = r["monthly"] as? Double, let name = r["merchant"] as? String else { continue }
-            let due = nextMonth(last)
-            if unbooked.contains(where: { abs($0 - amount) <= amount * 0.03 }) { continue }
-            if due <= end && Day.between(due, today) <= 10 { o.bills.append((name, amount, max(due, today), r["category"] as? String ?? "other")) }
+        let unbooked = balanceCountsPending ? listTx(Day.add(today, days: -10), today).filter { $0.pending && $0.paid < 0 }.map { -$0.paid } : []
+        for r in regulars(today) where r.state != .ended && r.category != "savings" {
+            var due = r.next
+            if r.state == .onItsWay || unbooked.contains(where: { abs($0 - r.amount) <= r.amount * 0.03 }) {
+                guard balanceCountsPending else { o.bills.append((r.name, r.amount, today, r.category)); continue }
+                continue
+            }
+            // Something weekly can come more than once before your next pay.
+            while due <= end { o.bills.append((r.name, r.amount, max(due, today), r.category)); due = r.every.next(after: due, day: Day.day(due)) }
         }
         o.bills.sort { $0.date < $1.date }
 

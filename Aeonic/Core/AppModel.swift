@@ -164,7 +164,10 @@ final class AppModel: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            let r = try await engine.importCSV(try Data(contentsOf: url))
+            let file = try Data(contentsOf: url)
+            _ = try CSVImport.read(file)                    // a file Aeonic can't read changes nothing
+            if !isPaired { await startFresh() }
+            let r = try await engine.importCSV(file)
             message = "Imported \(r["added"] as? Int ?? 0) new transactions (\(r["skipped"] as? Int ?? 0) already there)"
             await refresh()
         } catch { message = error.localizedDescription }

@@ -42,7 +42,7 @@ struct WelcomeView: View {
                     Button { pickingCSV = true } label: { Label("Import a bank or Wise CSV", systemImage: "doc.text") }
                         .fileImporter(isPresented: $pickingCSV, allowedContentTypes: [.commaSeparatedText, .plainText, .data]) { r in
                             guard case .success(let url) = r else { return }
-                            Task { await model.startFresh(); await model.importCSV(from: url) }
+                            Task { await model.importCSV(from: url) }
                         }
                     Button { pickingBackup = true } label: { Label("Restore a backup", systemImage: "arrow.counterclockwise") }
                         .fileImporter(isPresented: $pickingBackup, allowedContentTypes: [.json]) { r in

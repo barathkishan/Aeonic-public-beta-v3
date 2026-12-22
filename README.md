@@ -7,7 +7,7 @@ and the data stays on their iPhone.
 1. [Put the app on your iPhone](#put-it-on-your-iphone)
 2. [Link your bank](ENABLE_BANKING_SETUP.md): a step-by-step guide, about 10 minutes, once. The app has a shorter version built in.
 
-No bank in Europe, or just looking around? On the first screen choose **Import a bank or Wise CSV** or **Start empty**.
+No bank in Europe, or just looking around? On the first screen choose **Import a bank or Wise CSV** or **Start empty**. CSV exports are read in the formats of Sparkasse, Volksbank, Deutsche Bank, Commerzbank, DKB, ING, comdirect, N26, Revolut and Wise.
 
 ## New in v3
 - **Overview:** your balance and what you can spend a day, at a glance.

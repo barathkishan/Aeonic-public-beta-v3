@@ -3,20 +3,32 @@ import Foundation
 /// CSV import for German bank exports (Sparkasse, Volksbank, DKB, ING, comdirect, N26...) and Wise's
 /// transaction history. Port of csv_import.py.
 enum CSVImport {
-    struct Row { var date: String; var amount: Double; var raw: String; var payee: String?; var id: String? = nil; var fallback: String? = nil }
+    struct Row { var date: String; var amount: Double; var raw: String; var payee: String?; var id: String? = nil; var fallback: String? = nil
+        /// How earlier versions wrote the same payment, so importing a file again doesn't add it twice.
+        var before: String? = nil }
 
     static let dateCols = [#"^buchungstag$"#, #"^buchung$"#, #"^buchungsdatum$"#, #"^datum$"#, #"^date$"#, #"booking date"#, #"^wertstellung"#, #"^valuta"#, #"date"#]
-    static let payeeCols = [#"beg[üu]nstigter|zahlungspflichtiger|auftraggeber|empf[äa]nger|^payee$|^partner name$|^name$|counterparty|merchant"#]
+    static let payeeCols = [#"zahlungsempf(ä|a|ae)nger|zahlungsbeteiligte"#,
+                            #"beg(ü|u|ue)nstigter|zahlungspflichtiger|auftraggeber|empf(ä|a|ae)nger|^payee|^partner name$|^name$|counterparty|merchant"#]
+    static let payerCols = [#"^zahlungspflichtige"#]
     static let textCols = [#"verwendungszweck"#, #"payment reference"#, #"^beschreibung$|^description$"#, #"details|memo"#, #"^buchungstext$"#, #"^vorgang|^umsatzart"#]
-    static let amountCols = [#"^betrag|^amount|^umsatz|betrag \(eur\)|amount \(eur\)"#]
-    static let debitCols = [#"^soll|^debit|^ausgang|^lastschrift"#]
-    static let creditCols = [#"^haben|^credit|^eingang|^gutschrift"#]
+    // The plain column first: "Umsatzart" and "Umsatztyp" say what kind of payment it was, not how much.
+    static let amountCols = [#"^(betrag|amount|umsatz)$"#, #"^(betrag|amount|umsatz)( in)? ?\(?(eur|€)\)?$"#, #"^betrag|^amount"#, #"^umsatz (in|\()"#]
+    static let debitCols = [#"^soll$|^debit|^ausgang|^lastschrift|^money out|^paid out"#]
+    static let creditCols = [#"^haben$|^credit|^eingang|^gutschrift|^money in|^paid in"#]
+    static let signCols = [#"^soll/haben|^s/h$"#]
+    static let stateCols = [#"^status$|^state$"#]
+    /// Not booked, or never went through.
+    static let unbooked: Set<String> = ["vorgemerkt", "pending", "reverted", "declined", "failed", "cancelled", "canceled"]
     static let wiseCat = ["groceries": "groceries", "shopping": "shopping", "personal care": "drugstore", "eating out": "dining",
                           "transport": "transport", "bills": "other", "cash": "cashout", "money added": "income", "general": "other", "expenses": "other"]
 
     static func decode(_ d: Data) -> String {
-        if let s = String(data: d, encoding: .utf8) { return s.hasPrefix("\u{FEFF}") ? String(s.dropFirst()) : s }
-        return String(data: d, encoding: .windowsCP1252) ?? String(decoding: d, as: UTF8.self)
+        let utf16 = d.starts(with: [0xFF, 0xFE]) || d.starts(with: [0xFE, 0xFF])
+        var s = (utf16 ? String(data: d, encoding: .utf16) : nil) ?? String(data: d, encoding: .utf8)
+            ?? String(data: d, encoding: .windowsCP1252) ?? String(decoding: d, as: UTF8.self)
+        if s.hasPrefix("\u{FEFF}") { s.removeFirst() }
+        return s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n").precomposedStringWithCanonicalMapping
     }
 
     /// RFC 4180 CSV: quoted fields, doubled quotes, newlines inside quotes.
@@ -48,27 +60,57 @@ enum CSVImport {
         return -1
     }
 
-    static func parseDate(_ s: String) -> String? {
-        let s = s.trimmingCharacters(in: .whitespaces)
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = .current; f.isLenient = false
-        for fmt in ["dd.MM.yyyy", "dd.MM.yy", "yyyy-MM-dd", "dd/MM/yyyy", "MM/dd/yyyy", "dd-MM-yyyy"] {
-            f.dateFormat = fmt
-            if let d = f.date(from: fmt == "yyyy-MM-dd" ? String(s.prefix(10)) : s) { return Day.string(d) }
-        }
-        return nil
+    private static let yearFirst = try! NSRegularExpression(pattern: #"^(\d{4})[-./]?(\d{2})[-./]?(\d{2})(?!\d)"#)
+    private static let yearLast = try! NSRegularExpression(pattern: #"^(\d{1,2})[-./](\d{1,2})[-./](\d{4}|\d{2})(?!\d)"#)
+
+    private static func numbers(_ re: NSRegularExpression, _ s: String) -> [Int]? {
+        guard let m = re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
+        return (1...3).compactMap { Range(m.range(at: $0), in: s).flatMap { Int(s[$0]) } }
     }
 
-    /// "-1.234,56" → -1234.56 ; "1,234.56" → 1234.56 ; "12,50 €" → 12.5
-    static func parseAmount(_ s: String) -> Double? {
-        var s = s.trimmingCharacters(in: .whitespaces)
-        for x in ["€", "EUR", " ", "\u{00A0}"] { s = s.replacingOccurrences(of: x, with: "") }
-        if s.isEmpty { return nil }
+    /// "16.12.2026", "16.12.26", "2026-12-16 10:22", "16 Dec 2026"; "12/16/2026" when the file puts the month first.
+    static func parseDate(_ s: String, monthFirst: Bool = false) -> String? {
+        let s = s.trimmingCharacters(in: .whitespaces)
+        var y = 0, m = 0, d = 0
+        if let n = numbers(yearFirst, s) { (y, m, d) = (n[0], n[1], n[2]) }
+        else if let n = numbers(yearLast, s) {
+            (d, m, y) = monthFirst ? (n[1], n[0], n[2]) : (n[0], n[1], n[2])
+            if y < 100 { y += 2000 }
+        } else {
+            let f = DateFormatter(); f.timeZone = .current; f.isLenient = false
+            for lang in ["en_US_POSIX", "de_DE"] {
+                f.locale = Locale(identifier: lang)
+                for fmt in ["d MMM yyyy", "d. MMM yyyy", "d. MMMM yyyy", "MMM d, yyyy"] {
+                    f.dateFormat = fmt
+                    if let x = f.date(from: s) { return Day.string(x) }
+                }
+            }
+            return nil
+        }
+        let c = DateComponents(calendar: Calendar(identifier: .gregorian), year: y, month: m, day: d)
+        return c.isValidDate ? String(format: "%04d-%02d-%02d", y, m, d) : nil
+    }
+
+    /// American files write 12/16/2026: true when a date in the file only makes sense that way round.
+    static func monthComesFirst(_ dates: [String]) -> Bool {
+        let all = dates.compactMap { numbers(yearLast, $0.trimmingCharacters(in: .whitespaces)) }
+        return all.contains { $0[1] > 12 } && !all.contains { $0[0] > 12 }
+    }
+
+    /// "-1.234,56" → -1234.56 ; "1,234.56" → 1234.56 ; "12,50 €" → 12.5 ; "1.234" → 1234, unless points are always decimals
+    static func parseAmount(_ s: String, pointIsDecimal: Bool = false) -> Double? {
+        guard s.filter(\.isLetter).count <= 3 else { return nil }          // a currency at most, not a word
+        var s = String(s.map { "−–".contains($0) ? "-" : $0 }.filter { ("0"..."9").contains($0) || ",.-+()".contains($0) })
         let neg = s.hasPrefix("-") || s.hasSuffix("-") || (s.hasPrefix("(") && s.hasSuffix(")"))
         s = s.trimmingCharacters(in: CharacterSet(charactersIn: "-+()"))
         if s.contains(","), s.contains(".") {
-            let lc = s.range(of: ",", options: .backwards)!.lowerBound, ld = s.range(of: ".", options: .backwards)!.lowerBound
+            let lc = s.lastIndex(of: ",")!, ld = s.lastIndex(of: ".")!
             s = lc > ld ? s.replacingOccurrences(of: ".", with: "").replacingOccurrences(of: ",", with: ".") : s.replacingOccurrences(of: ",", with: "")
-        } else if s.contains(",") { s = s.replacingOccurrences(of: ",", with: ".") }
+        } else if !(pointIsDecimal && s.contains(".")), let sep = s.first(where: { $0 == "," || $0 == "." }) {
+            let parts = s.split(separator: sep, omittingEmptySubsequences: false)
+            let thousands = parts.count > 2 || (parts[1].count == 3 && parts[0] != "0" && !parts[0].isEmpty)
+            s = parts.joined(separator: thousands ? "" : ".")
+        }
         guard let v = Double(s) else { return nil }
         return neg ? -v : v
     }
@@ -86,9 +128,9 @@ enum CSVImport {
             let name = r[col("target name")].trimmingCharacters(in: .whitespaces)
             let cat = wiseCat[r[col("category")].trimmingCharacters(in: .whitespaces).lowercased()] ?? "other"
             let srcCur = r[col("source currency")], tgtCur = r[col("target currency")]
-            let srcAmt = parseAmount(r[col("source amount (after fees)")]) ?? 0
-            let tgtAmt = parseAmount(r[col("target amount (after fees)")]) ?? 0
-            let fee = parseAmount(r[col("source fee amount")]) ?? 0
+            let srcAmt = parseAmount(r[col("source amount (after fees)")], pointIsDecimal: true) ?? 0
+            let tgtAmt = parseAmount(r[col("target amount (after fees)")], pointIsDecimal: true) ?? 0
+            let fee = parseAmount(r[col("source fee amount")], pointIsDecimal: true) ?? 0
             let tid = "wise:" + r[col("id")].trimmingCharacters(in: .whitespaces)
             let ref = r[col("reference")].trimmingCharacters(in: .whitespaces)
             if r[col("direction")].trimmingCharacters(in: .whitespaces).uppercased() == "IN" {
@@ -117,42 +159,58 @@ enum CSVImport {
         if Set(["direction", "target name", "status"]).isSubset(of: Set(first.map { $0.trimmingCharacters(in: .whitespaces).lowercased() })) {
             return try readWise(parse(text, delimiter: ","))
         }
-        let sample = text.split(separator: "\n", omittingEmptySubsequences: false).prefix(40).joined(separator: "\n")
-        let semi = sample.filter { $0 == ";" }.count, comma = sample.filter { $0 == "," }.count, tab = sample.filter { $0 == "\t" }.count
-        let delim: Character = semi > comma ? ";" : (tab > comma ? "\t" : ",")
-        let rows = parse(text, delimiter: delim)
-        let headerRe = try! NSRegularExpression(pattern: "buchung|datum|date|valuta", options: .caseInsensitive)
-        guard let hi = rows.prefix(40).firstIndex(where: { r in r.count >= 3 && r.contains { Categorize.matches(headerRe, $0) } }) else {
-            throw APIError(message: "Couldn't find a header row with a date column. Is this a transactions export?")
+        guard let (delim, hi, c) = layout(text) else {
+            let dated = [";", "\t", ","].contains { d in parse(String(text.prefix(20_000)), delimiter: d).prefix(40).contains { $0.count >= 3 && find($0.map(clean), dateCols) >= 0 } }
+            throw APIError(message: dated ? "Found a header row but couldn't match the date, payee and amount columns."
+                                          : "Couldn't find a header row with a date column. Is this a transactions export?")
         }
-        let header = rows[hi].map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
-        let di = find(header, dateCols)
-        let pi = find(header, payeeCols, skip: [di])
-        let ti = find(header, textCols, skip: [di, pi])
-        let ai = find(header, amountCols, skip: [di])
-        let dbi = find(header, debitCols, skip: [di]), cri = find(header, creditCols, skip: [di])
-        if di < 0 || (pi < 0 && ti < 0) || (ai < 0 && dbi < 0 && cri < 0) {
-            throw APIError(message: "Found a header row but couldn't match the date, payee and amount columns.")
-        }
+        let body = parse(text, delimiter: delim).dropFirst(hi + 1)
+        let monthFirst = monthComesFirst(body.compactMap { c.date < $0.count ? $0[c.date] : nil })
         var out: [Row] = []
-        for r in rows.dropFirst(hi + 1) {
-            guard r.count > max(di, pi, ti, ai), let d = parseDate(r[di]) else { continue }
+        for r in body {
+            func cell(_ i: Int) -> String { i >= 0 && i < r.count ? r[i].trimmingCharacters(in: .whitespacesAndNewlines) : "" }
+            guard let d = parseDate(cell(c.date), monthFirst: monthFirst), !unbooked.contains(cell(c.state).lowercased()) else { continue }
             var amt: Double
-            if ai >= 0 { amt = parseAmount(r[ai]) ?? 0 }
-            else {
-                let deb = dbi >= 0 && dbi < r.count ? parseAmount(r[dbi]) : nil
-                let cre = cri >= 0 && cri < r.count ? parseAmount(r[cri]) : nil
-                amt = abs(cre ?? 0) - abs(deb ?? 0)
-            }
+            if let a = parseAmount(cell(c.amount)) {
+                amt = ["s", "soll"].contains(cell(c.sign).lowercased()) ? -abs(a) : a
+                amt -= abs(parseAmount(cell(c.fee)) ?? 0)
+            } else { amt = abs(parseAmount(cell(c.credit)) ?? 0) - abs(parseAmount(cell(c.debit)) ?? 0) }
+            amt = r2(amt)
             if amt == 0 { continue }
-            let payee = pi >= 0 ? r[pi].trimmingCharacters(in: .whitespaces) : ""
-            let purpose = ti >= 0 ? r[ti].trimmingCharacters(in: .whitespaces) : ""
-            var raw = Categorize.sub(#"\s+"#, "\(payee) \(purpose)".trimmingCharacters(in: .whitespaces), " ")
-            if raw.isEmpty { raw = "Transaction" }
-            out.append(Row(date: d, amount: r2(amt), raw: raw, payee: payee.isEmpty ? nil : payee))
+            let payee = amt > 0 && !cell(c.payer).isEmpty ? cell(c.payer) : cell(c.payee)      // DKB names both sides: take the other one
+            let purpose = cell(c.text)
+            func tidy(_ s: String) -> String { Categorize.sub(#"\s+"#, s.trimmingCharacters(in: .whitespaces), " ") }
+            var raw = tidy("\(payee) \(purpose)")
+            if raw.isEmpty { raw = c.texts.map { tidy(cell($0)) }.first { !$0.isEmpty } ?? "Transaction" }
+            out.append(Row(date: d, amount: amt, raw: raw, payee: payee.isEmpty ? nil : payee, before: payee.isEmpty || purpose.isEmpty ? nil : tidy(purpose)))
         }
         if out.isEmpty { throw APIError(message: "No transactions found below the header row.") }
         return out
+    }
+
+    struct Columns { var date, payee, payer, text, amount, debit, credit, sign, state, fee: Int; var texts: [Int] }
+
+    private static func clean(_ s: String) -> String { s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    static func columns(_ row: [String]) -> Columns? {
+        let h = row.map(clean)
+        let di = find(h, dateCols), pi = find(h, payeeCols, skip: [di]), ti = find(h, textCols, skip: [di, pi])
+        let c = Columns(date: di, payee: pi, payer: find(h, payerCols, skip: [di, pi]), text: ti, amount: find(h, amountCols, skip: [di]),
+                        debit: find(h, debitCols, skip: [di]), credit: find(h, creditCols, skip: [di]), sign: find(h, signCols), state: find(h, stateCols),
+                        fee: h.contains("started date") ? h.firstIndex(of: "fee") ?? -1 : -1,             // Revolut keeps its fee apart
+                        texts: textCols.map { find(h, [$0], skip: [di, pi]) }.filter { $0 >= 0 })
+        return di >= 0 && (pi >= 0 || ti >= 0) && (c.amount >= 0 || c.debit >= 0 || c.credit >= 0) ? c : nil
+    }
+
+    /// Which character separates the columns, and the header row: banks put a few lines about the account above it.
+    static func layout(_ text: String) -> (Character, Int, Columns)? {
+        let top = String(text.prefix(20_000))
+        for d: Character in [";", "\t", ",", "|"] {
+            for (i, r) in parse(top, delimiter: d).prefix(40).enumerated() where r.count >= 3 {
+                if let c = columns(r) { return (d, i, c) }
+            }
+        }
+        return nil
     }
 }
 
@@ -160,10 +218,22 @@ extension LocalEngine {
     /// Import a CSV file. Past ATM withdrawals don't change the cash you counted.
     func importCSV(_ file: Data) throws -> J {
         let rows = try CSVImport.read(file)
+        // Earlier versions read 16.12.26 as the year 26: put those payments in the right year.
+        for i in data.transactions.indices where data.transactions[i].source == "csv" && data.transactions[i].date.hasPrefix("00") {
+            let t = data.transactions[i], day = "20" + t.date.dropFirst(2)
+            data.transactions[i].date = day
+            data.transactions[i].dedupeKey = dedupeKey(day, t.amount, t.rawName)
+            effective = nil
+        }
+        let known = Set(data.transactions.filter { $0.source == "csv" }.map(\.dedupeKey))
+        var seen: [String: Int] = [:]
         let wallet = data.settings.cashBaseline != nil ? walletBalance() : nil
         var added = 0, skipped = 0
         for r in rows {
-            if add(r.date, r.amount, r.raw, "csv", hint: Categorize.looksLikeStore(r.payee) ? r.payee : nil, txId: r.id, fallback: r.fallback) {
+            let day = Day.purchase(r.raw, booked: r.date), key = dedupeKey(day, r.amount, r.raw)
+            if let old = r.before, !known.contains(key), known.contains(dedupeKey(Day.purchase(old, booked: r.date), r.amount, old)) { skipped += 1; continue }
+            seen[key, default: 0] += 1         // two coffees at the same price on one day are two payments
+            if add(r.date, r.amount, r.raw, "csv", hint: Categorize.looksLikeStore(r.payee) ? r.payee : nil, txId: r.id, fallback: r.fallback, copy: seen[key]!) {
                 added += 1
             } else { skipped += 1 }
         }

@@ -32,7 +32,7 @@ struct Tx {
 actor LocalEngine {
     let store: LocalStore
     var data: LocalData
-    private var effective: [Tx]?
+    var effective: [Tx]?
     var syncInFlight = false             // one bank sync at a time
     var lastSyncResult: J = ["added": 0, "synced": 0, "errors": [String]()]
     var groupsBusy = false, groupsAgain = false     // one update of the shared groups at a time
@@ -62,7 +62,7 @@ actor LocalEngine {
 
     // MARK: Transactions
 
-    private func dedupeKey(_ d: String, _ amount: Double, _ raw: String) -> String {
+    func dedupeKey(_ d: String, _ amount: Double, _ raw: String) -> String {
         let clean = String(raw.lowercased().filter { ($0.isASCII && ($0.isLetter || $0.isNumber)) }.prefix(32))
         return "\(d)|\(String(format: "%.2f", amount))|\(clean)"
     }
@@ -71,7 +71,7 @@ actor LocalEngine {
     @discardableResult
     func add(_ d: String, _ amount: Double, _ raw: String, _ source: String, hint: String? = nil, txId: String? = nil,
              currency: String = "EUR", accountId: String? = nil, pending: Bool = false,
-             category: String? = nil, fallback: String? = nil) -> Bool {
+             category: String? = nil, fallback: String? = nil, copy: Int = 1) -> Bool {
         let amount = r2(amount)
         let d = Day.purchase(raw, booked: d)
         var (merchant, auto) = Categorize.identify(raw, amount, hint: hint)
@@ -81,7 +81,7 @@ actor LocalEngine {
         }
         let key = dedupeKey(d, amount, raw)
         // Bank feeds carry their own IDs and update in place; files and hand entries are matched by content.
-        if source == "csv" || source == "demo", data.transactions.contains(where: { $0.dedupeKey == key }) { return false }
+        if source == "csv" || source == "demo", data.transactions.lazy.filter({ $0.dedupeKey == key }).count >= copy { return false }
         effective = nil
         if let txId, let i = data.transactions.firstIndex(where: { $0.id == txId }) {
             var t = data.transactions[i]
